@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
   AttestationType,
   DeliveryStatus,
@@ -9,6 +10,8 @@ import {
   VerificationStatus,
   WebhookStatus,
 } from '@prisma/client';
+import { openSealedString } from '../common/security/sealed-data.util';
+import type { EnvironmentVariables } from '../config/environment';
 import { PrismaService } from '../prisma/prisma.service';
 
 const destinationFreshnessWindowDays = 14;
@@ -17,7 +20,10 @@ const recentOperationalWindowDays = 7;
 
 @Injectable()
 export class DataFeedHealthService {
-  constructor(private readonly prismaService: PrismaService) {}
+  constructor(
+    private readonly prismaService: PrismaService,
+    private readonly configService: ConfigService<EnvironmentVariables, true>,
+  ) {}
 
   async getPartnerDataFeedHealth(partnerId: string) {
     const now = new Date();
@@ -182,6 +188,7 @@ export class DataFeedHealthService {
               id: true,
               externalRecipientId: true,
               displayName: true,
+              displayNameCiphertext: true,
             },
           },
           assetNetwork: {
@@ -212,7 +219,9 @@ export class DataFeedHealthService {
           attestationType: true,
           verificationStatus: true,
           recipientIdentifierSnapshot: true,
+          recipientIdentifierSnapshotCiphertext: true,
           displayNameSnapshot: true,
+          displayNameSnapshotCiphertext: true,
           issuedAt: true,
           ingestedAt: true,
           expiresAt: true,
@@ -281,8 +290,11 @@ export class DataFeedHealthService {
           attestationType: true,
           verificationStatus: true,
           recipientIdentifierSnapshot: true,
+          recipientIdentifierSnapshotCiphertext: true,
           displayNameSnapshot: true,
+          displayNameSnapshotCiphertext: true,
           addressRaw: true,
+          addressRawCiphertext: true,
           issuedAt: true,
           verifiedAt: true,
           revokedAt: true,
@@ -660,9 +672,14 @@ export class DataFeedHealthService {
           recipientId: destination.recipient.id,
           recipientIdentifier: destination.recipient.externalRecipientId,
           recipientDisplayName:
-            destination.recipient.displayName ??
-            destination.recipient.externalRecipientId,
-          address: destination.addressRaw,
+            this.readProtectedString(
+              destination.recipient.displayName,
+              destination.recipient.displayNameCiphertext,
+            ) ?? destination.recipient.externalRecipientId,
+          address: this.readProtectedString(
+            destination.addressRaw,
+            destination.addressRawCiphertext,
+          ),
           chain: destination.assetNetwork.chain.slug,
           asset: destination.assetNetwork.asset.symbol,
           status: destination.status,
@@ -670,21 +687,30 @@ export class DataFeedHealthService {
           expiresAt: destination.expiresAt?.toISOString() ?? null,
           updatedAt: destination.updatedAt.toISOString(),
         })),
-        staleAttestations: staleAttestations.map((attestation) => ({
-          id: attestation.id,
-          attestationType: attestation.attestationType,
-          verificationStatus: attestation.verificationStatus,
-          recipientIdentifier: attestation.recipientIdentifierSnapshot,
-          recipientDisplayName:
-            attestation.displayNameSnapshot ??
+        staleAttestations: staleAttestations.map((attestation) => {
+          const recipientIdentifier = this.readProtectedString(
             attestation.recipientIdentifierSnapshot,
-          chain: attestation.assetNetwork?.chain.slug ?? null,
-          asset: attestation.assetNetwork?.asset.symbol ?? null,
-          issuedAt: attestation.issuedAt.toISOString(),
-          ingestedAt: attestation.ingestedAt.toISOString(),
-          expiresAt: attestation.expiresAt?.toISOString() ?? null,
-          revokedAt: attestation.revokedAt?.toISOString() ?? null,
-        })),
+            attestation.recipientIdentifierSnapshotCiphertext,
+          );
+
+          return {
+            id: attestation.id,
+            attestationType: attestation.attestationType,
+            verificationStatus: attestation.verificationStatus,
+            recipientIdentifier,
+            recipientDisplayName:
+              this.readProtectedString(
+                attestation.displayNameSnapshot,
+                attestation.displayNameSnapshotCiphertext,
+              ) ?? recipientIdentifier,
+            chain: attestation.assetNetwork?.chain.slug ?? null,
+            asset: attestation.assetNetwork?.asset.symbol ?? null,
+            issuedAt: attestation.issuedAt.toISOString(),
+            ingestedAt: attestation.ingestedAt.toISOString(),
+            expiresAt: attestation.expiresAt?.toISOString() ?? null,
+            revokedAt: attestation.revokedAt?.toISOString() ?? null,
+          };
+        }),
       },
       ingestion: {
         recentActivity: recentIngestionAuditLogs
@@ -697,19 +723,31 @@ export class DataFeedHealthService {
           .map((record) => this.buildIngestionHistoryRecord(record, 'FAILED')),
       },
       corridors,
-      recentTrustEvents: recentTrustEvents.map((attestation) => ({
-        id: attestation.id,
-        eventType: this.resolveTrustEventType(attestation.attestationType),
-        verificationStatus: attestation.verificationStatus,
-        recipientIdentifier: attestation.recipientIdentifierSnapshot,
-        recipientDisplayName:
-          attestation.displayNameSnapshot ??
+      recentTrustEvents: recentTrustEvents.map((attestation) => {
+        const recipientIdentifier = this.readProtectedString(
           attestation.recipientIdentifierSnapshot,
-        address: attestation.addressRaw,
-        chain: attestation.assetNetwork?.chain.slug ?? null,
-        asset: attestation.assetNetwork?.asset.symbol ?? null,
-        occurredAt: this.resolveTrustEventTimestamp(attestation),
-      })),
+          attestation.recipientIdentifierSnapshotCiphertext,
+        );
+
+        return {
+          id: attestation.id,
+          eventType: this.resolveTrustEventType(attestation.attestationType),
+          verificationStatus: attestation.verificationStatus,
+          recipientIdentifier,
+          recipientDisplayName:
+            this.readProtectedString(
+              attestation.displayNameSnapshot,
+              attestation.displayNameSnapshotCiphertext,
+            ) ?? recipientIdentifier,
+          address: this.readProtectedString(
+            attestation.addressRaw,
+            attestation.addressRawCiphertext,
+          ),
+          chain: attestation.assetNetwork?.chain.slug ?? null,
+          asset: attestation.assetNetwork?.asset.symbol ?? null,
+          occurredAt: this.resolveTrustEventTimestamp(attestation),
+        };
+      }),
       deliveryFailures: recentDeliveryFailures.map((delivery) => ({
         id: delivery.id,
         endpointLabel: delivery.endpoint.label,
@@ -1056,6 +1094,26 @@ export class DataFeedHealthService {
       error: this.readMetadataString(metadata, 'error'),
       occurredAt: record.createdAt.toISOString(),
     };
+  }
+
+  private readProtectedString(
+    plaintextValue: string | null | undefined,
+    ciphertextValue: string | null | undefined,
+  ): string | null {
+    if (typeof plaintextValue === 'string' && plaintextValue.length > 0) {
+      return plaintextValue;
+    }
+
+    if (!ciphertextValue) {
+      return null;
+    }
+
+    return openSealedString(
+      ciphertextValue,
+      this.configService.get('DATA_ENCRYPTION_MASTER_SECRET', {
+        infer: true,
+      }),
+    );
   }
 
   private readMetadataRecord(metadata: Prisma.JsonValue) {

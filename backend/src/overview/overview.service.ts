@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
   DeliveryStatus,
   DestinationStatus,
@@ -8,11 +9,16 @@ import {
   SigningKeyStatus,
   VerificationStatus,
 } from '@prisma/client';
+import { openSealedString } from '../common/security/sealed-data.util';
+import type { EnvironmentVariables } from '../config/environment';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
 export class OverviewService {
-  constructor(private readonly prismaService: PrismaService) {}
+  constructor(
+    private readonly prismaService: PrismaService,
+    private readonly configService: ConfigService<EnvironmentVariables, true>,
+  ) {}
 
   async getPartnerOverview(partnerId: string) {
     const now = new Date();
@@ -135,6 +141,7 @@ export class OverviewService {
           queryType: true,
           platformInput: true,
           recipientIdentifierInput: true,
+          recipientIdentifierInputCiphertext: true,
           chainInput: true,
           assetInput: true,
           outcome: true,
@@ -160,6 +167,7 @@ export class OverviewService {
               id: true,
               externalRecipientId: true,
               displayName: true,
+              displayNameCiphertext: true,
             },
           },
           assetNetwork: {
@@ -189,6 +197,7 @@ export class OverviewService {
               id: true,
               externalRecipientId: true,
               displayName: true,
+              displayNameCiphertext: true,
             },
           },
         },
@@ -352,25 +361,60 @@ export class OverviewService {
         webhookFailureCount,
       },
       attention: {
-        highRiskVerifications: highRiskVerifications.map((request) => ({
-          ...request,
-          requestedAt: request.requestedAt.toISOString(),
-        })),
-        revokedDestinations: revokedDestinations.map((destination) => ({
-          id: destination.id,
-          recipient: destination.recipient,
-          chain: destination.assetNetwork.chain.slug,
-          asset: destination.assetNetwork.asset.symbol,
-          address: destination.addressRaw,
-          revokedAt: destination.revokedAt?.toISOString() ?? null,
-        })),
-        expiringAttestations: expiringAttestations.map((attestation) => ({
-          id: attestation.id,
-          recipient: attestation.recipient,
-          recipientIdentifier: attestation.recipientIdentifierSnapshot,
-          attestationType: attestation.attestationType,
-          expiresAt: attestation.expiresAt?.toISOString() ?? null,
-        })),
+        highRiskVerifications: highRiskVerifications.map((request) => {
+          const { recipientIdentifierInputCiphertext, ...publicRequest } =
+            request;
+
+          return {
+            ...publicRequest,
+            recipientIdentifierInput: this.readProtectedString(
+              request.recipientIdentifierInput,
+              recipientIdentifierInputCiphertext,
+            ),
+            requestedAt: request.requestedAt.toISOString(),
+          };
+        }),
+        revokedDestinations: revokedDestinations.map((destination) => {
+          const { displayNameCiphertext, ...recipient } = destination.recipient;
+
+          return {
+            id: destination.id,
+            recipient: {
+              ...recipient,
+              displayName: this.readProtectedString(
+                destination.recipient.displayName,
+                displayNameCiphertext,
+              ),
+            },
+            chain: destination.assetNetwork.chain.slug,
+            asset: destination.assetNetwork.asset.symbol,
+            address: this.readProtectedString(
+              destination.addressRaw,
+              destination.addressRawCiphertext,
+            ),
+            revokedAt: destination.revokedAt?.toISOString() ?? null,
+          };
+        }),
+        expiringAttestations: expiringAttestations.map((attestation) => {
+          const { displayNameCiphertext, ...recipient } = attestation.recipient;
+
+          return {
+            id: attestation.id,
+            recipient: {
+              ...recipient,
+              displayName: this.readProtectedString(
+                attestation.recipient.displayName,
+                displayNameCiphertext,
+              ),
+            },
+            recipientIdentifier: this.readProtectedString(
+              attestation.recipientIdentifierSnapshot,
+              attestation.recipientIdentifierSnapshotCiphertext,
+            ),
+            attestationType: attestation.attestationType,
+            expiresAt: attestation.expiresAt?.toISOString() ?? null,
+          };
+        }),
         failedWebhookDeliveries: failedWebhookDeliveries.map((delivery) => ({
           id: delivery.id,
           endpoint: delivery.endpoint,
@@ -422,5 +466,25 @@ export class OverviewService {
         createdAt: event.createdAt.toISOString(),
       })),
     };
+  }
+
+  private readProtectedString(
+    plaintextValue: string | null | undefined,
+    ciphertextValue: string | null | undefined,
+  ): string | null {
+    if (typeof plaintextValue === 'string' && plaintextValue.length > 0) {
+      return plaintextValue;
+    }
+
+    if (!ciphertextValue) {
+      return null;
+    }
+
+    return openSealedString(
+      ciphertextValue,
+      this.configService.get('DATA_ENCRYPTION_MASTER_SECRET', {
+        infer: true,
+      }),
+    );
   }
 }

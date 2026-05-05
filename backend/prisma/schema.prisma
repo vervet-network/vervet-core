@@ -605,12 +605,14 @@ model Attestation {
   assetNetworkId             String?
   destinationId              String?
   recipientIdentifierSnapshot String
+  recipientIdentifierSnapshotBlindIndex String?
   recipientIdentifierSnapshotCiphertext String?               @db.Text
   displayNameSnapshot        String?
   displayNameSnapshotCiphertext String?                        @db.Text
   addressRaw                 String?
   addressRawCiphertext       String?                           @db.Text
   addressNormalized          String?
+  addressNormalizedBlindIndex String?
   memoValue                  String                @default("")
   canonicalPayload           String                @db.Text
   canonicalPayloadCiphertext String?               @db.Text
@@ -640,6 +642,8 @@ model Attestation {
   @@unique([partnerId, sequenceNumber])
   @@unique([partnerId, payloadHash])
   @@index([recipientId, verificationStatus])
+  @@index([partnerId, recipientIdentifierSnapshotBlindIndex], map: "Attestation_partner_recipient_blind_idx")
+  @@index([addressNormalizedBlindIndex], map: "Attestation_address_blind_idx")
   @@index([partnerId, attestationType, issuedAt])
 }
 
@@ -651,12 +655,14 @@ model ResolutionRequest {
   recipientIdentifierInput  String
   recipientIdentifierInputCiphertext String?       @db.Text
   recipientIdentifierNormalized String
+  recipientIdentifierNormalizedBlindIndex String?
   platformInput             String?
   chainInput                String
   assetInput                String
   providedAddressRaw        String?
   providedAddressRawCiphertext String?             @db.Text
   providedAddressNormalized String?
+  providedAddressNormalizedBlindIndex String?
   resolvedRecipientId       String?
   resolvedIdentifierId      String?
   resolvedDestinationId     String?
@@ -684,9 +690,11 @@ model ResolutionRequest {
   riskSignals               RiskSignal[]
 
   @@index([recipientIdentifierNormalized, requestedAt])
+  @@index([recipientIdentifierNormalizedBlindIndex, requestedAt], map: "ResolutionRequest_recipient_blind_requested_idx")
   @@index([outcome, riskLevel, requestedAt])
   @@index([requesterPartnerId, requestedAt])
   @@index([requesterPartnerId, recipientIdentifierNormalized, requestedAt])
+  @@index([requesterPartnerId, recipientIdentifierNormalizedBlindIndex, requestedAt], map: "ResolutionRequest_partner_recipient_blind_requested_idx")
   @@index([requesterPartnerId, platformInput, requestedAt])
 }
 

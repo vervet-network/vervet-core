@@ -6,6 +6,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Prisma, QueryType, RiskLevel, RiskSignalKind } from '@prisma/client';
 import type { AuthenticatedPartner } from '../auth/authenticated-partner.interface';
+import { buildBlindIndex } from '../common/security/blind-index.util';
 import type { EnvironmentVariables } from '../config/environment';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -30,6 +31,7 @@ export class RequestHardeningService {
   private readonly resolutionLookupRateLimitMaxRequests: number;
   private readonly resolutionLookupEnumerationWindowMs: number;
   private readonly resolutionLookupEnumerationMaxIdentifiers: number;
+  private readonly blindIndexMasterSecret: string;
 
   constructor(
     private readonly prismaService: PrismaService,
@@ -57,6 +59,10 @@ export class RequestHardeningService {
     );
     this.resolutionLookupEnumerationMaxIdentifiers = configService.getOrThrow(
       'RESOLUTION_LOOKUP_ENUMERATION_MAX_IDENTIFIERS',
+      { infer: true },
+    );
+    this.blindIndexMasterSecret = configService.getOrThrow(
+      'BLIND_INDEX_MASTER_SECRET',
       { infer: true },
     );
   }
@@ -173,23 +179,37 @@ export class RequestHardeningService {
       },
       select: {
         recipientIdentifierNormalized: true,
+        recipientIdentifierNormalizedBlindIndex: true,
         providedAddressNormalized: true,
+        providedAddressNormalizedBlindIndex: true,
       },
       take: this.resolutionLookupEnumerationMaxIdentifiers + 10,
     });
 
     const recentLookupKeys = recentLookups
-      .map((request) =>
-        this.buildDistinctLookupKey({
+      .map((request) => {
+        const hasRecipientIdentifier = Boolean(
+          request.recipientIdentifierNormalizedBlindIndex ||
+          request.recipientIdentifierNormalized,
+        );
+        const hasProvidedAddress = Boolean(
+          request.providedAddressNormalizedBlindIndex ||
+          request.providedAddressNormalized,
+        );
+
+        return this.buildDistinctLookupKey({
           queryType:
-            request.providedAddressNormalized &&
-            !request.recipientIdentifierNormalized
+            hasProvidedAddress && !hasRecipientIdentifier
               ? QueryType.CONFIRM_ADDRESS
               : QueryType.RESOLVE,
           recipientIdentifierNormalized: request.recipientIdentifierNormalized,
+          recipientIdentifierNormalizedBlindIndex:
+            request.recipientIdentifierNormalizedBlindIndex,
           providedAddressNormalized: request.providedAddressNormalized,
-        }),
-      )
+          providedAddressNormalizedBlindIndex:
+            request.providedAddressNormalizedBlindIndex,
+        });
+      })
       .filter((key): key is string => key !== null);
 
     if (recentLookupKeys.includes(distinctLookupKey)) {
@@ -279,9 +299,15 @@ export class RequestHardeningService {
   private buildDistinctLookupKey(params: {
     queryType: QueryType;
     recipientIdentifierNormalized?: string | null;
+    recipientIdentifierNormalizedBlindIndex?: string | null;
     providedAddressNormalized?: string | null;
+    providedAddressNormalizedBlindIndex?: string | null;
   }): string {
     if (params.queryType === QueryType.CONFIRM_ADDRESS) {
+      if (params.providedAddressNormalizedBlindIndex) {
+        return `address:${params.providedAddressNormalizedBlindIndex}`;
+      }
+
       const normalizedAddress = params.providedAddressNormalized?.trim();
 
       if (!normalizedAddress) {
@@ -290,7 +316,11 @@ export class RequestHardeningService {
         );
       }
 
-      return `address:${normalizedAddress}`;
+      return `address:${this.buildAddressBlindIndex(normalizedAddress)}`;
+    }
+
+    if (params.recipientIdentifierNormalizedBlindIndex) {
+      return `recipient:${params.recipientIdentifierNormalizedBlindIndex}`;
     }
 
     const normalizedIdentifier = params.recipientIdentifierNormalized?.trim();
@@ -301,6 +331,14 @@ export class RequestHardeningService {
       );
     }
 
-    return `recipient:${normalizedIdentifier}`;
+    return `recipient:${this.buildIdentifierBlindIndex(normalizedIdentifier)}`;
+  }
+
+  private buildIdentifierBlindIndex(normalizedIdentifier: string): string {
+    return buildBlindIndex(normalizedIdentifier, this.blindIndexMasterSecret);
+  }
+
+  private buildAddressBlindIndex(normalizedAddress: string): string {
+    return buildBlindIndex(normalizedAddress, this.blindIndexMasterSecret);
   }
 }

@@ -793,11 +793,11 @@ export class ResolutionService {
               batchRunId: batchRun.id,
               rowIndex: index,
               clientReference: row.clientReference?.trim() || null,
-              recipientIdentifierInput: rowRecipientIdentifierInput,
+              recipientIdentifierInput: '',
               recipientIdentifierInputCiphertext: this.sealOptionalString(
                 rowRecipientIdentifierInput,
               ),
-              submittedAddressRaw: rowAddressInput,
+              submittedAddressRaw: '',
               submittedAddressRawCiphertext:
                 this.sealOptionalString(rowAddressInput),
               outcome: evaluation.lookup.outcome,
@@ -805,7 +805,7 @@ export class ResolutionService {
               recommendation: evaluation.lookup.recommendation,
               flags: evaluation.lookup.flags,
               retentionExpiresAt,
-              responseData: batchRowResponseData,
+              responseData: undefined,
               responseDataCiphertext: this.sealJsonValue(batchRowResponseData),
             },
           });
@@ -889,10 +889,10 @@ export class ResolutionService {
               batchRunId: batchRun.id,
               rowIndex: index,
               clientReference: row.clientReference?.trim() || null,
-              recipientIdentifierInput: rowPlatformInput,
+              recipientIdentifierInput: '',
               recipientIdentifierInputCiphertext:
                 this.sealOptionalString(rowPlatformInput),
-              submittedAddressRaw: rowAddressInput,
+              submittedAddressRaw: '',
               submittedAddressRawCiphertext:
                 this.sealOptionalString(rowAddressInput),
               outcome: evaluation.lookup.outcome,
@@ -900,7 +900,7 @@ export class ResolutionService {
               recommendation: evaluation.lookup.recommendation,
               flags: evaluation.lookup.flags,
               retentionExpiresAt,
-              responseData: batchRowResponseData,
+              responseData: undefined,
               responseDataCiphertext: this.sealJsonValue(batchRowResponseData),
             },
           });
@@ -950,12 +950,11 @@ export class ResolutionService {
             batchRunId: batchRun.id,
             rowIndex: index,
             clientReference: row.clientReference?.trim() || null,
-            recipientIdentifierInput:
-              rowRecipientIdentifierInput || row.platform?.trim() || '',
+            recipientIdentifierInput: '',
             recipientIdentifierInputCiphertext: this.sealOptionalString(
               rowRecipientIdentifierInput || row.platform?.trim() || '',
             ),
-            submittedAddressRaw: rowAddressInput,
+            submittedAddressRaw: '',
             submittedAddressRawCiphertext:
               this.sealOptionalString(rowAddressInput),
             outcome: ResolutionOutcome.ERROR,
@@ -964,7 +963,7 @@ export class ResolutionService {
               error instanceof Error ? error.message : 'invalid_request',
             flags: [RiskSignalKind.ADDRESS_MISMATCH],
             retentionExpiresAt,
-            responseData: rowResponse,
+            responseData: undefined,
             responseDataCiphertext: this.sealJsonValue(rowResponse),
           },
         });
@@ -997,7 +996,13 @@ export class ResolutionService {
         metadata: {
           batchRunId: batchRun.id,
           rowIndex: index,
-          recipientIdentifier: rowRecipientIdentifierInput,
+          recipientIdentifierBlindIndex: rowRecipientIdentifierInput
+            ? this.buildIdentifierBlindIndex(
+                this.normalizationService.normalizeIdentifier(
+                  rowRecipientIdentifierInput,
+                ),
+              )
+            : null,
           outcome: recordedOutcome,
           riskLevel: recordedRiskLevel,
           flags: recordedFlags,
@@ -1072,10 +1077,22 @@ export class ResolutionService {
           : {}),
         ...(params.recipientIdentifier
           ? {
-              recipientIdentifierNormalized:
-                this.normalizationService.normalizeIdentifier(
-                  params.recipientIdentifier,
-                ),
+              OR: [
+                {
+                  recipientIdentifierNormalizedBlindIndex:
+                    this.buildIdentifierBlindIndex(
+                      this.normalizationService.normalizeIdentifier(
+                        params.recipientIdentifier,
+                      ),
+                    ),
+                },
+                {
+                  recipientIdentifierNormalized:
+                    this.normalizationService.normalizeIdentifier(
+                      params.recipientIdentifier,
+                    ),
+                },
+              ],
             }
           : {}),
         ...(params.platform
@@ -1499,8 +1516,14 @@ export class ResolutionService {
     );
     const disclosure = this.applyDisclosurePolicy(
       ownerPrivacySettings,
-      identifier.recipient.displayName ??
-        identifier.rawValue ??
+      this.readProtectedString(
+        identifier.recipient.displayName,
+        identifier.recipient.displayNameCiphertext,
+      ) ??
+        this.readProtectedString(
+          identifier.rawValue,
+          identifier.rawValueCiphertext,
+        ) ??
         identifier.recipient.externalRecipientId,
     );
 
@@ -1574,7 +1597,11 @@ export class ResolutionService {
       verified: true,
       recipientDisplayName: disclosure.recipientDisplayName,
       platform: identifier.recipient.partner.slug,
-      address: destination.addressRaw,
+      address:
+        this.readProtectedString(
+          destination.addressRaw,
+          destination.addressRawCiphertext,
+        ) ?? '',
       chain: assetNetwork.chain.slug,
       asset: assetNetwork.asset.symbol,
       expiresAt: destination.expiresAt?.toISOString() ?? null,
@@ -1759,8 +1786,14 @@ export class ResolutionService {
       },
     });
     const recipientDisplayName =
-      destination.recipient.displayName ??
-      primaryIdentifier?.rawValue ??
+      this.readProtectedString(
+        destination.recipient.displayName,
+        destination.recipient.displayNameCiphertext,
+      ) ??
+      this.readProtectedString(
+        primaryIdentifier?.rawValue,
+        primaryIdentifier?.rawValueCiphertext,
+      ) ??
       destination.recipient.externalRecipientId;
     const ownerPrivacySettings = await this.getPartnerPrivacySettings(
       destination.recipient.partner.id,
@@ -2137,17 +2170,24 @@ export class ResolutionService {
       queryType: params.queryType,
       requesterPartnerId: params.requesterPartnerId,
       resolutionBatchRunId: params.resolutionBatchRunId ?? null,
-      recipientIdentifierInput: params.recipientIdentifier,
+      recipientIdentifierInput: '',
       recipientIdentifierInputCiphertext: this.sealOptionalString(
         params.recipientIdentifier,
       ),
-      recipientIdentifierNormalized: params.recipientIdentifierNormalized,
+      recipientIdentifierNormalized: '',
+      recipientIdentifierNormalizedBlindIndex:
+        params.recipientIdentifierNormalized.length > 0
+          ? this.buildIdentifierBlindIndex(params.recipientIdentifierNormalized)
+          : null,
       platformInput: params.platformInput,
       chainInput: params.chainInput,
       assetInput: params.assetInput,
-      providedAddressRaw: params.address,
+      providedAddressRaw: null,
       providedAddressRawCiphertext: this.sealOptionalString(params.address),
-      providedAddressNormalized: params.normalizedAddress,
+      providedAddressNormalized: null,
+      providedAddressNormalizedBlindIndex: params.normalizedAddress
+        ? this.buildAddressBlindIndex(params.normalizedAddress)
+        : null,
       resolvedRecipientId: params.lookup.recipientId ?? null,
       resolvedIdentifierId: params.lookup.identifierId ?? null,
       resolvedDestinationId: params.lookup.destinationId ?? null,
@@ -2169,14 +2209,12 @@ export class ResolutionService {
     }
 
     if (params.responseData !== null) {
-      requestData.responseData = params.responseData;
       requestData.responseDataCiphertext = this.sealJsonValue(
         params.responseData,
       );
     }
 
     if (params.metadata !== undefined) {
-      requestData.metadata = params.metadata;
       requestData.metadataCiphertext = this.sealJsonValue(params.metadata);
     }
 
@@ -2268,6 +2306,24 @@ export class ResolutionService {
         }),
       ),
     ) as Prisma.JsonValue;
+  }
+
+  private buildIdentifierBlindIndex(normalizedIdentifier: string): string {
+    return buildBlindIndex(
+      normalizedIdentifier,
+      this.configService.get('BLIND_INDEX_MASTER_SECRET', {
+        infer: true,
+      }),
+    );
+  }
+
+  private buildAddressBlindIndex(normalizedAddress: string): string {
+    return buildBlindIndex(
+      normalizedAddress,
+      this.configService.get('BLIND_INDEX_MASTER_SECRET', {
+        infer: true,
+      }),
+    );
   }
 
   private isUniqueConstraintError(error: unknown): boolean {

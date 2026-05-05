@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
   AttestationType,
   AuditActorType,
@@ -28,6 +29,8 @@ import {
   WebhookStatus,
 } from '@prisma/client';
 import type { AuthenticatedPartner } from '../auth/authenticated-partner.interface';
+import { openSealedString } from '../common/security/sealed-data.util';
+import type { EnvironmentVariables } from '../config/environment';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   credentialScopeCatalog,
@@ -73,6 +76,7 @@ export class DashboardMetadataService {
   constructor(
     private readonly prismaService: PrismaService,
     private readonly partnersService: PartnersService,
+    private readonly configService: ConfigService<EnvironmentVariables, true>,
   ) {}
 
   async getPartnerDashboardMetadata(
@@ -598,9 +602,11 @@ export class DashboardMetadataService {
         },
         select: {
           addressRaw: true,
+          addressRawCiphertext: true,
           recipient: {
             select: {
               displayName: true,
+              displayNameCiphertext: true,
               externalRecipientId: true,
               partner: {
                 select: {
@@ -623,6 +629,7 @@ export class DashboardMetadataService {
                 take: 1,
                 select: {
                   rawValue: true,
+                  rawValueCiphertext: true,
                 },
               },
             },
@@ -656,12 +663,19 @@ export class DashboardMetadataService {
     }
 
     const identifier =
-      exampleDestination.recipient.identifiers[0]?.rawValue ??
+      this.readProtectedString(
+        exampleDestination.recipient.identifiers[0]?.rawValue,
+        exampleDestination.recipient.identifiers[0]?.rawValueCiphertext,
+      ) ??
       `${exampleDestination.recipient.externalRecipientId}@${exampleDestination.recipient.partner.slug}`;
     const platform = exampleDestination.recipient.partner.slug;
     const chain = exampleDestination.assetNetwork.chain.slug;
     const asset = exampleDestination.assetNetwork.asset.symbol;
-    const address = exampleDestination.addressRaw;
+    const address =
+      this.readProtectedString(
+        exampleDestination.addressRaw,
+        exampleDestination.addressRawCiphertext,
+      ) ?? '';
     const mismatchAddress = this.buildMismatchAddress(
       exampleDestination.assetNetwork.chain.family,
     );
@@ -699,8 +713,10 @@ export class DashboardMetadataService {
       ],
       sampleResponse: {
         recipientDisplayName:
-          exampleDestination.recipient.displayName ??
-          exampleDestination.recipient.externalRecipientId,
+          this.readProtectedString(
+            exampleDestination.recipient.displayName,
+            exampleDestination.recipient.displayNameCiphertext,
+          ) ?? exampleDestination.recipient.externalRecipientId,
         platform,
         address,
         chain,
@@ -739,5 +755,25 @@ export class DashboardMetadataService {
       default:
         return '0x71c7656EC7ab88b098defB751B7401B5f6d8976F';
     }
+  }
+
+  private readProtectedString(
+    plaintextValue: string | null | undefined,
+    ciphertextValue: string | null | undefined,
+  ): string | null {
+    if (typeof plaintextValue === 'string' && plaintextValue.length > 0) {
+      return plaintextValue;
+    }
+
+    if (!ciphertextValue) {
+      return null;
+    }
+
+    return openSealedString(
+      ciphertextValue,
+      this.configService.get('DATA_ENCRYPTION_MASTER_SECRET', {
+        infer: true,
+      }),
+    );
   }
 }

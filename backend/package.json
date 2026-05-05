@@ -15,6 +15,7 @@
     "db:push": "prisma db push",
     "db:reset": "prisma migrate reset --force",
     "db:seed": "npx ts-node --transpile-only prisma/seed.ts",
+    "privacy:backfill-sensitive-storage": "npx ts-node --transpile-only prisma/backfill-sensitive-storage.ts",
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",

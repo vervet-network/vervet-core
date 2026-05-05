@@ -233,25 +233,30 @@ export class AttestationsService {
               identifierId: identifier.id,
               assetNetworkId: corridor.assetNetwork.id,
               destinationId: destination.id,
-              recipientIdentifierSnapshot: identifier.normalizedValue,
+              recipientIdentifierSnapshot: '',
+              recipientIdentifierSnapshotBlindIndex:
+                this.buildIdentifierBlindIndex(identifier.normalizedValue),
               recipientIdentifierSnapshotCiphertext: this.sealOptionalString(
                 identifier.normalizedValue,
               ),
-              displayNameSnapshot: recipient.displayName,
+              displayNameSnapshot: null,
               displayNameSnapshotCiphertext: this.sealOptionalString(
                 recipient.displayName,
               ),
-              addressRaw: resolvedCreateAttestationDto.address,
+              addressRaw: null,
               addressRawCiphertext: this.sealOptionalString(
                 resolvedCreateAttestationDto.address,
               ),
-              addressNormalized: normalizedAttestationFields.address,
+              addressNormalized: null,
+              addressNormalizedBlindIndex: this.buildAddressBlindIndex(
+                normalizedAttestationFields.address,
+              ),
               memoValue: normalizedAttestationFields.memo,
-              canonicalPayload: normalizedAttestationFields.canonicalPayload,
+              canonicalPayload: '',
               canonicalPayloadCiphertext: this.sealOptionalString(
                 normalizedAttestationFields.canonicalPayload,
               ),
-              payload,
+              payload: {},
               payloadCiphertext: this.sealJsonValue(payload),
               payloadHash: normalizedAttestationFields.payloadHash,
               signature: resolvedCreateAttestationDto.signature.trim(),
@@ -275,10 +280,12 @@ export class AttestationsService {
               action: 'attestation.ingested',
               entityType: 'Attestation',
               entityId: attestation.id,
-              summary: `Ingested ${resolvedCreateAttestationDto.attestationType.toLowerCase()} attestation for '${identifier.normalizedValue}'.`,
+              summary: `Ingested ${resolvedCreateAttestationDto.attestationType.toLowerCase()} attestation.`,
               metadata: {
                 attestationType: resolvedCreateAttestationDto.attestationType,
-                recipientIdentifier: identifier.normalizedValue,
+                recipientIdentifierBlindIndex: this.buildIdentifierBlindIndex(
+                  identifier.normalizedValue,
+                ),
                 chain: corridor.chain.slug,
                 asset: corridor.asset.symbol,
                 destinationId: destination.id,
@@ -293,6 +300,11 @@ export class AttestationsService {
             AttestationType.DESTINATION_REVOCATION
               ? WebhookEventType.DESTINATION_REVOKED
               : WebhookEventType.DESTINATION_UPDATED;
+          const destinationAddress =
+            this.readProtectedString(
+              destination.addressRaw,
+              destination.addressRawCiphertext,
+            ) ?? resolvedCreateAttestationDto.address;
 
           await this.webhooksService.enqueuePartnerWebhookEvent(
             {
@@ -307,7 +319,7 @@ export class AttestationsService {
                 recipient.displayName,
                 corridor.chain.slug,
                 corridor.asset.symbol,
-                destination.addressRaw,
+                destinationAddress,
                 destination.memoValue,
                 destination.expiresAt?.toISOString() ?? null,
                 attestation.verificationStatus,
@@ -326,7 +338,7 @@ export class AttestationsService {
             attestationType: resolvedCreateAttestationDto.attestationType,
             chain: corridor.chain.slug,
             asset: corridor.asset.symbol,
-            address: destination.addressRaw,
+            address: destinationAddress,
             memo: destination.memoValue,
             expiresAt: destination.expiresAt?.toISOString() ?? null,
             status: attestation.verificationStatus,
@@ -688,6 +700,15 @@ export class AttestationsService {
     );
   }
 
+  private buildIdentifierBlindIndex(normalizedIdentifier: string): string {
+    return buildBlindIndex(
+      normalizedIdentifier,
+      this.configService.get('BLIND_INDEX_MASTER_SECRET', {
+        infer: true,
+      }),
+    );
+  }
+
   private buildAttestationWebhookPayload(
     webhookEventType: WebhookEventType,
     partner: string,
@@ -748,10 +769,22 @@ export class AttestationsService {
           : {}),
         ...(params.recipientIdentifier
           ? {
-              recipientIdentifierSnapshot:
-                this.normalizationService.normalizeIdentifier(
-                  params.recipientIdentifier,
-                ),
+              OR: [
+                {
+                  recipientIdentifierSnapshotBlindIndex:
+                    this.buildIdentifierBlindIndex(
+                      this.normalizationService.normalizeIdentifier(
+                        params.recipientIdentifier,
+                      ),
+                    ),
+                },
+                {
+                  recipientIdentifierSnapshot:
+                    this.normalizationService.normalizeIdentifier(
+                      params.recipientIdentifier,
+                    ),
+                },
+              ],
             }
           : {}),
         ...(params.verificationStatus
@@ -967,15 +1000,10 @@ export class AttestationsService {
   ) {
     try {
       const auditContext = this.buildAuditActorContext(authenticatedPartner);
-      const recipientIdentifier =
-        normalizedFields?.recipientIdentifier ??
-        materializedSensitiveFields?.recipientIdentifier ??
-        this.describeSubmittedSensitiveValue({
-          plainValue: createAttestationDto.recipientIdentifier,
-          encryptedValue: createAttestationDto.recipientIdentifierEncrypted,
-          encryptedLabel: '[encrypted recipient identifier]',
-          missingLabel: '[missing recipient identifier]',
-        });
+      const recipientIdentifierBlindIndex =
+        normalizedFields?.recipientIdentifier
+          ? this.buildIdentifierBlindIndex(normalizedFields.recipientIdentifier)
+          : null;
 
       await this.auditService.recordEvent({
         actorType: auditContext.actorType,
@@ -987,7 +1015,7 @@ export class AttestationsService {
         entityId:
           normalizedFields?.payloadHash ??
           `${authenticatedPartner.partnerId}:${createAttestationDto.sequenceNumber}`,
-        summary: `Rejected ${createAttestationDto.attestationType.toLowerCase()} attestation for '${recipientIdentifier}'.`,
+        summary: `Rejected ${createAttestationDto.attestationType.toLowerCase()} attestation.`,
         metadata: {
           algorithm: createAttestationDto.algorithm,
           asset:
@@ -1003,7 +1031,12 @@ export class AttestationsService {
           partnerSlug:
             normalizedFields?.partnerSlug ?? createAttestationDto.partnerSlug,
           recipientExternalId: createAttestationDto.recipientExternalId.trim(),
-          recipientIdentifier,
+          recipientIdentifierBlindIndex,
+          recipientIdentifierSubmitted: Boolean(
+            materializedSensitiveFields?.recipientIdentifier ||
+            createAttestationDto.recipientIdentifier ||
+            createAttestationDto.recipientIdentifierEncrypted,
+          ),
           sequenceNumber: createAttestationDto.sequenceNumber,
         },
       });
@@ -1121,24 +1154,5 @@ export class AttestationsService {
 
       return encryptedSubmissionPolicyPromise;
     };
-  }
-
-  private describeSubmittedSensitiveValue(params: {
-    plainValue: string | null | undefined;
-    encryptedValue: EncryptedFieldDto | null | undefined;
-    encryptedLabel: string;
-    missingLabel: string;
-  }): string {
-    const plainValue = params.plainValue?.trim();
-
-    if (plainValue) {
-      return plainValue;
-    }
-
-    if (params.encryptedValue) {
-      return params.encryptedLabel;
-    }
-
-    return params.missingLabel;
   }
 }
