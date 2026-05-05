@@ -357,6 +357,7 @@ export class DataFeedHealthService {
           entityId: true,
           summary: true,
           metadata: true,
+          metadataCiphertext: true,
           createdAt: true,
         },
       }),
@@ -395,6 +396,7 @@ export class DataFeedHealthService {
           entityId: true,
           summary: true,
           metadata: true,
+          metadataCiphertext: true,
           createdAt: true,
         },
       }),
@@ -1052,12 +1054,15 @@ export class DataFeedHealthService {
       id: string;
       entityId: string;
       summary: string | null;
-      metadata: Prisma.JsonValue;
+      metadata: Prisma.JsonValue | null;
+      metadataCiphertext: string | null;
       createdAt: Date;
     },
     status: 'FAILED' | 'SUCCEEDED',
   ) {
-    const metadata = this.readMetadataRecord(record.metadata);
+    const metadata = this.readMetadataRecord(
+      this.readProtectedJsonValue(record.metadata, record.metadataCiphertext),
+    );
 
     return {
       id: record.id,
@@ -1082,10 +1087,13 @@ export class DataFeedHealthService {
     id: string;
     entityId: string;
     summary: string | null;
-    metadata: Prisma.JsonValue;
+    metadata: Prisma.JsonValue | null;
+    metadataCiphertext: string | null;
     createdAt: Date;
   }) {
-    const metadata = this.readMetadataRecord(record.metadata);
+    const metadata = this.readMetadataRecord(
+      this.readProtectedJsonValue(record.metadata, record.metadataCiphertext),
+    );
 
     return {
       id: record.id,
@@ -1122,6 +1130,24 @@ export class DataFeedHealthService {
     }
 
     return metadata as Record<string, Prisma.JsonValue>;
+  }
+
+  private readProtectedJsonValue(
+    plaintextValue: Prisma.JsonValue | null | undefined,
+    ciphertextValue: string | null | undefined,
+  ): Prisma.JsonValue | null {
+    if (ciphertextValue) {
+      return JSON.parse(
+        openSealedString(
+          ciphertextValue,
+          this.configService.get('DATA_ENCRYPTION_MASTER_SECRET', {
+            infer: true,
+          }),
+        ),
+      ) as Prisma.JsonValue;
+    }
+
+    return plaintextValue ?? null;
   }
 
   private readMetadataString(

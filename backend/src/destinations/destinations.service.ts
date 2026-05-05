@@ -297,11 +297,11 @@ export class DestinationsService {
           data: {
             recipientId: recipient.id,
             assetNetworkId: assetNetwork.id,
-            addressRaw: createDestinationDto.address.trim(),
+            addressRaw: null,
             addressRawCiphertext: this.sealOptionalString(
               createDestinationDto.address.trim(),
             ),
-            addressNormalized: normalizedAddress,
+            addressNormalized: null,
             addressNormalizedBlindIndex,
             memoValue,
             status: DestinationStatus.PENDING,
@@ -501,7 +501,7 @@ export class DestinationsService {
         destination.addressRaw,
         destination.addressRawCiphertext,
       ),
-      normalizedAddress: destination.addressNormalized,
+      normalizedAddress: this.readDestinationNormalizedAddress(destination),
       memoValue: destination.memoValue || null,
       status: destination.status,
       isDefault: destination.isDefault,
@@ -559,6 +559,36 @@ export class DestinationsService {
       this.configService.get('DATA_ENCRYPTION_MASTER_SECRET', {
         infer: true,
       }),
+    );
+  }
+
+  private readDestinationNormalizedAddress(
+    destination: Prisma.RecipientDestinationGetPayload<{
+      include: {
+        assetNetwork: {
+          include: {
+            chain: true;
+          };
+        };
+      };
+    }>,
+  ): string | null {
+    if (destination.addressNormalized) {
+      return destination.addressNormalized;
+    }
+
+    const address = this.readProtectedString(
+      destination.addressRaw,
+      destination.addressRawCiphertext,
+    );
+
+    if (!address) {
+      return null;
+    }
+
+    return this.normalizationService.normalizeAddress(
+      destination.assetNetwork.chain.slug,
+      address,
     );
   }
 

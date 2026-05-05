@@ -17,6 +17,10 @@ import { ConfigService } from '@nestjs/config';
 import type { AuthenticatedPartner } from '../auth/authenticated-partner.interface';
 import { AuditService } from '../audit/audit.service';
 import { hashSecret } from '../common/security/secret-hash.util';
+import {
+  openSealedString,
+  sealString,
+} from '../common/security/sealed-data.util';
 import { EnvironmentVariables } from '../config/environment';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateWebhookEndpointDto } from './dto/create-webhook-endpoint.dto';
@@ -251,7 +255,10 @@ export class WebhooksService {
       attemptCount: delivery.attemptCount,
       responseCode: delivery.responseCode,
       lastError: delivery.lastError,
-      payload: delivery.payload,
+      payload: this.readProtectedJsonValue(
+        delivery.payload,
+        delivery.payloadCiphertext,
+      ),
       payloadHash: delivery.payloadHash,
       createdAt: delivery.createdAt.toISOString(),
       updatedAt: delivery.updatedAt.toISOString(),
@@ -614,11 +621,16 @@ export class WebhooksService {
       );
     }
 
+    const payload = this.readProtectedJsonValue(
+      delivery.payload,
+      delivery.payloadCiphertext,
+    );
     const replayedDelivery = await this.prismaService.webhookDelivery.create({
       data: {
         endpointId: delivery.endpointId,
         eventType: delivery.eventType,
-        payload: delivery.payload as Prisma.InputJsonValue,
+        payload: {},
+        payloadCiphertext: this.sealJsonValue(payload),
         payloadHash: delivery.payloadHash,
         status: DeliveryStatus.PENDING,
         attemptCount: 0,
@@ -698,7 +710,8 @@ export class WebhooksService {
       data: endpoints.map((endpoint) => ({
         endpointId: endpoint.id,
         eventType: params.eventType,
-        payload,
+        payload: {},
+        payloadCiphertext: this.sealJsonValue(payload),
         payloadHash,
         status: DeliveryStatus.PENDING,
         attemptCount: 0,
@@ -884,7 +897,9 @@ export class WebhooksService {
       return 'SKIPPED';
     }
 
-    const payload = JSON.stringify(delivery.payload);
+    const payload = JSON.stringify(
+      this.readProtectedJsonValue(delivery.payload, delivery.payloadCiphertext),
+    );
     const timestamp = new Date().toISOString();
     const signingSecret = deriveWebhookSigningSecret(
       delivery.endpoint.id,
@@ -1175,6 +1190,56 @@ export class WebhooksService {
     );
 
     return new Date(referenceTime.getTime() - staleWindowMs);
+  }
+
+  private sealJsonValue(
+    value: Prisma.InputJsonValue | Prisma.JsonValue | null | undefined,
+  ): string | null {
+    if (value === null || value === undefined) {
+      return null;
+    }
+
+    return sealString(
+      JSON.stringify(value),
+      this.configService.get('DATA_ENCRYPTION_MASTER_SECRET', {
+        infer: true,
+      }),
+    );
+  }
+
+  private readProtectedJsonValue(
+    plaintextValue: Prisma.JsonValue | null | undefined,
+    ciphertextValue: string | null | undefined,
+  ): Prisma.JsonValue {
+    if (
+      plaintextValue !== null &&
+      plaintextValue !== undefined &&
+      !this.isEmptyObject(plaintextValue)
+    ) {
+      return plaintextValue;
+    }
+
+    if (!ciphertextValue) {
+      return plaintextValue ?? {};
+    }
+
+    return JSON.parse(
+      openSealedString(
+        ciphertextValue,
+        this.configService.get('DATA_ENCRYPTION_MASTER_SECRET', {
+          infer: true,
+        }),
+      ),
+    ) as Prisma.JsonValue;
+  }
+
+  private isEmptyObject(value: Prisma.JsonValue): boolean {
+    return (
+      typeof value === 'object' &&
+      value !== null &&
+      !Array.isArray(value) &&
+      Object.keys(value).length === 0
+    );
   }
 
   private async normalizeAndValidateWebhookUrl(

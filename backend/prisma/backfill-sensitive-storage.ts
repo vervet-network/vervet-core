@@ -21,6 +21,16 @@ async function main() {
     backfillResolutionRequests(),
     backfillResolutionBatchRows(),
   ]);
+  const [recipients, recipientIdentifiers, recipientDestinations] =
+    await Promise.all([
+      backfillRecipients(),
+      backfillRecipientIdentifiers(),
+      backfillRecipientDestinations(),
+    ]);
+  const [webhookDeliveries, auditLogs] = await Promise.all([
+    backfillWebhookDeliveries(),
+    backfillAuditLogs(),
+  ]);
 
   console.log(
     JSON.stringify(
@@ -30,12 +40,353 @@ async function main() {
           attestations,
           resolutionRequests,
           batchRows,
+          recipients,
+          recipientIdentifiers,
+          recipientDestinations,
+          webhookDeliveries,
+          auditLogs,
         },
       },
       null,
       2,
     ),
   );
+}
+
+async function backfillAuditLogs() {
+  if (!minimizePlaintext) {
+    return backfillAuditLogMetadataCiphertext();
+  }
+
+  let updated = 0;
+  let cursor: string | undefined;
+
+  while (true) {
+    const rows = await prisma.auditLog.findMany({
+      ...(cursor
+        ? {
+            cursor: {
+              id: cursor,
+            },
+            skip: 1,
+          }
+        : {}),
+      orderBy: {
+        id: 'asc',
+      },
+      take: batchSize,
+    });
+
+    if (rows.length === 0) {
+      return updated;
+    }
+
+    for (const row of rows) {
+      const data: Prisma.AuditLogUpdateInput = {};
+
+      if (row.metadata !== null && row.metadata !== undefined) {
+        if (!row.metadataCiphertext) {
+          data.metadataCiphertext = sealJson(row.metadata);
+        }
+
+        if (!isEmptyJsonObject(row.metadata)) {
+          data.metadata = {};
+        }
+      }
+
+      if (Object.keys(data).length > 0) {
+        await prisma.auditLog.update({
+          where: {
+            id: row.id,
+          },
+          data,
+        });
+        updated += 1;
+      }
+    }
+
+    cursor = rows.at(-1)?.id;
+  }
+}
+
+async function backfillAuditLogMetadataCiphertext() {
+  let updated = 0;
+
+  while (true) {
+    const rows = await prisma.auditLog.findMany({
+      where: {
+        metadataCiphertext: null,
+        metadata: { not: Prisma.DbNull },
+      },
+      take: batchSize,
+    });
+
+    if (rows.length === 0) {
+      return updated;
+    }
+
+    for (const row of rows) {
+      if (row.metadata === null || row.metadata === undefined) {
+        continue;
+      }
+
+      await prisma.auditLog.update({
+        where: {
+          id: row.id,
+        },
+        data: {
+          metadataCiphertext: sealJson(row.metadata),
+        },
+      });
+      updated += 1;
+    }
+  }
+}
+
+async function backfillWebhookDeliveries() {
+  if (!minimizePlaintext) {
+    return backfillWebhookDeliveryCiphertext();
+  }
+
+  let updated = 0;
+  let cursor: string | undefined;
+
+  while (true) {
+    const rows = await prisma.webhookDelivery.findMany({
+      ...(cursor
+        ? {
+            cursor: {
+              id: cursor,
+            },
+            skip: 1,
+          }
+        : {}),
+      orderBy: {
+        id: 'asc',
+      },
+      take: batchSize,
+    });
+
+    if (rows.length === 0) {
+      return updated;
+    }
+
+    for (const row of rows) {
+      const data: Prisma.WebhookDeliveryUpdateInput = {};
+
+      if (!row.payloadCiphertext) {
+        data.payloadCiphertext = sealJson(row.payload);
+      }
+
+      if (!isEmptyJsonObject(row.payload)) {
+        data.payload = {};
+      }
+
+      if (Object.keys(data).length > 0) {
+        await prisma.webhookDelivery.update({
+          where: {
+            id: row.id,
+          },
+          data,
+        });
+        updated += 1;
+      }
+    }
+
+    cursor = rows.at(-1)?.id;
+  }
+}
+
+async function backfillWebhookDeliveryCiphertext() {
+  let updated = 0;
+
+  while (true) {
+    const rows = await prisma.webhookDelivery.findMany({
+      where: {
+        payloadCiphertext: null,
+      },
+      take: batchSize,
+    });
+
+    if (rows.length === 0) {
+      return updated;
+    }
+
+    for (const row of rows) {
+      await prisma.webhookDelivery.update({
+        where: {
+          id: row.id,
+        },
+        data: {
+          payloadCiphertext: sealJson(row.payload),
+        },
+      });
+      updated += 1;
+    }
+  }
+}
+
+async function backfillRecipients() {
+  let updated = 0;
+
+  while (true) {
+    const rows = await prisma.recipient.findMany({
+      where: {
+        OR: [
+          {
+            displayNameCiphertext: null,
+            displayName: { not: null },
+          },
+          ...(minimizePlaintext ? [{ displayName: { not: null } }] : []),
+        ],
+      },
+      take: batchSize,
+    });
+
+    if (rows.length === 0) {
+      return updated;
+    }
+
+    for (const row of rows) {
+      const data: Prisma.RecipientUpdateInput = {};
+
+      if (row.displayName) {
+        data.displayNameCiphertext = seal(row.displayName);
+      }
+
+      if (minimizePlaintext) {
+        data.displayName = null;
+      }
+
+      if (Object.keys(data).length > 0) {
+        await prisma.recipient.update({
+          where: {
+            id: row.id,
+          },
+          data,
+        });
+        updated += 1;
+      }
+    }
+  }
+}
+
+async function backfillRecipientIdentifiers() {
+  let updated = 0;
+
+  while (true) {
+    const rows = await prisma.recipientIdentifier.findMany({
+      where: {
+        OR: [
+          { rawValueCiphertext: null, rawValue: { not: null } },
+          {
+            normalizedValueBlindIndex: null,
+            normalizedValue: { not: null },
+          },
+          ...(minimizePlaintext
+            ? [
+                { rawValue: { not: null } },
+                { normalizedValue: { not: null } },
+              ]
+            : []),
+        ],
+      },
+      take: batchSize,
+    });
+
+    if (rows.length === 0) {
+      return updated;
+    }
+
+    for (const row of rows) {
+      const data: Prisma.RecipientIdentifierUpdateInput = {};
+
+      if (row.rawValue) {
+        data.rawValueCiphertext = seal(row.rawValue);
+      }
+
+      if (row.normalizedValue) {
+        data.normalizedValueBlindIndex = buildBlindIndex(
+          row.normalizedValue,
+          blindIndexSecret,
+        );
+      }
+
+      if (minimizePlaintext) {
+        data.rawValue = null;
+        data.normalizedValue = null;
+      }
+
+      if (Object.keys(data).length > 0) {
+        await prisma.recipientIdentifier.update({
+          where: {
+            id: row.id,
+          },
+          data,
+        });
+        updated += 1;
+      }
+    }
+  }
+}
+
+async function backfillRecipientDestinations() {
+  let updated = 0;
+
+  while (true) {
+    const rows = await prisma.recipientDestination.findMany({
+      where: {
+        OR: [
+          { addressRawCiphertext: null, addressRaw: { not: null } },
+          {
+            addressNormalizedBlindIndex: null,
+            addressNormalized: { not: null },
+          },
+          ...(minimizePlaintext
+            ? [
+                { addressRaw: { not: null } },
+                { addressNormalized: { not: null } },
+              ]
+            : []),
+        ],
+      },
+      take: batchSize,
+    });
+
+    if (rows.length === 0) {
+      return updated;
+    }
+
+    for (const row of rows) {
+      const data: Prisma.RecipientDestinationUpdateInput = {};
+
+      if (row.addressRaw) {
+        data.addressRawCiphertext = seal(row.addressRaw);
+      }
+
+      if (row.addressNormalized) {
+        data.addressNormalizedBlindIndex = buildBlindIndex(
+          row.addressNormalized,
+          blindIndexSecret,
+        );
+      }
+
+      if (minimizePlaintext) {
+        data.addressRaw = null;
+        data.addressNormalized = null;
+      }
+
+      if (Object.keys(data).length > 0) {
+        await prisma.recipientDestination.update({
+          where: {
+            id: row.id,
+          },
+          data,
+        });
+        updated += 1;
+      }
+    }
+  }
 }
 
 async function backfillAttestations() {
@@ -64,6 +415,15 @@ async function backfillAttestations() {
           },
           { canonicalPayloadCiphertext: null, canonicalPayload: { not: '' } },
           { payloadCiphertext: null },
+          ...(minimizePlaintext
+            ? [
+                { recipientIdentifierSnapshot: { not: '' } },
+                { displayNameSnapshot: { not: null } },
+                { addressRaw: { not: null } },
+                { addressNormalized: { not: null } },
+                { canonicalPayload: { not: '' } },
+              ]
+            : []),
         ],
       },
       take: batchSize,
@@ -159,6 +519,16 @@ async function backfillResolutionRequests() {
             responseData: { not: Prisma.DbNull },
           },
           { metadataCiphertext: null, metadata: { not: Prisma.DbNull } },
+          ...(minimizePlaintext
+            ? [
+                { recipientIdentifierInput: { not: '' } },
+                { recipientIdentifierNormalized: { not: '' } },
+                { providedAddressRaw: { not: null } },
+                { providedAddressNormalized: { not: null } },
+                { responseData: { not: Prisma.DbNull } },
+                { metadata: { not: Prisma.DbNull } },
+              ]
+            : []),
         ],
       },
       take: batchSize,
@@ -244,6 +614,13 @@ async function backfillResolutionBatchRows() {
             responseDataCiphertext: null,
             responseData: { not: Prisma.DbNull },
           },
+          ...(minimizePlaintext
+            ? [
+                { recipientIdentifierInput: { not: '' } },
+                { submittedAddressRaw: { not: '' } },
+                { responseData: { not: Prisma.DbNull } },
+              ]
+            : []),
         ],
       },
       take: batchSize,
@@ -295,6 +672,15 @@ function seal(value: string) {
 
 function sealJson(value: Prisma.JsonValue) {
   return seal(JSON.stringify(value));
+}
+
+function isEmptyJsonObject(value: Prisma.JsonValue) {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === 0
+  );
 }
 
 function readRequiredEnv(name: string) {

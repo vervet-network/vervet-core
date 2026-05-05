@@ -235,9 +235,11 @@ export class AttestationsService {
               destinationId: destination.id,
               recipientIdentifierSnapshot: '',
               recipientIdentifierSnapshotBlindIndex:
-                this.buildIdentifierBlindIndex(identifier.normalizedValue),
+                this.buildIdentifierBlindIndex(
+                  normalizedAttestationFields.recipientIdentifier,
+                ),
               recipientIdentifierSnapshotCiphertext: this.sealOptionalString(
-                identifier.normalizedValue,
+                normalizedAttestationFields.recipientIdentifier,
               ),
               displayNameSnapshot: null,
               displayNameSnapshotCiphertext: this.sealOptionalString(
@@ -284,7 +286,7 @@ export class AttestationsService {
               metadata: {
                 attestationType: resolvedCreateAttestationDto.attestationType,
                 recipientIdentifierBlindIndex: this.buildIdentifierBlindIndex(
-                  identifier.normalizedValue,
+                  normalizedAttestationFields.recipientIdentifier,
                 ),
                 chain: corridor.chain.slug,
                 asset: corridor.asset.symbol,
@@ -315,7 +317,7 @@ export class AttestationsService {
                 authenticatedPartner.partnerSlug,
                 attestation.id,
                 resolvedCreateAttestationDto.attestationType,
-                identifier.normalizedValue,
+                normalizedAttestationFields.recipientIdentifier,
                 recipient.displayName,
                 corridor.chain.slug,
                 corridor.asset.symbol,
@@ -333,7 +335,8 @@ export class AttestationsService {
             id: attestation.id,
             partner: authenticatedPartner.partnerSlug,
             partnerId: authenticatedPartner.partnerId,
-            recipientIdentifier: identifier.normalizedValue,
+            recipientIdentifier:
+              normalizedAttestationFields.recipientIdentifier,
             recipientDisplayName: recipient.displayName,
             attestationType: resolvedCreateAttestationDto.attestationType,
             chain: corridor.chain.slug,
@@ -524,14 +527,22 @@ export class AttestationsService {
     normalizedFields: NormalizedAttestationFields,
     timing: AttestationTiming,
   ) {
-    let destination = await transaction.recipientDestination.findUnique({
+    const addressNormalizedBlindIndex = this.buildAddressBlindIndex(
+      normalizedFields.address,
+    );
+    let destination = await transaction.recipientDestination.findFirst({
       where: {
-        recipientId_assetNetworkId_addressNormalized_memoValue: {
-          recipientId,
-          assetNetworkId,
-          addressNormalized: normalizedFields.address,
-          memoValue: normalizedFields.memo,
-        },
+        recipientId,
+        assetNetworkId,
+        memoValue: normalizedFields.memo,
+        OR: [
+          {
+            addressNormalizedBlindIndex,
+          },
+          {
+            addressNormalized: normalizedFields.address,
+          },
+        ],
       },
     });
 
@@ -563,7 +574,7 @@ export class AttestationsService {
         assetNetworkId,
         status: DestinationStatus.ACTIVE,
         NOT: {
-          addressNormalized: normalizedFields.address,
+          addressNormalizedBlindIndex,
           memoValue: normalizedFields.memo,
         },
       },
@@ -574,49 +585,36 @@ export class AttestationsService {
       },
     });
 
-    destination = await transaction.recipientDestination.upsert({
-      where: {
-        recipientId_assetNetworkId_addressNormalized_memoValue: {
-          recipientId,
-          assetNetworkId,
-          addressNormalized: normalizedFields.address,
-          memoValue: normalizedFields.memo,
-        },
-      },
-      update: {
-        addressRaw: createAttestationDto.address,
-        addressRawCiphertext: this.sealOptionalString(
-          createAttestationDto.address,
-        ),
-        addressNormalizedBlindIndex: this.buildAddressBlindIndex(
-          normalizedFields.address,
-        ),
-        status: DestinationStatus.ACTIVE,
-        isDefault: true,
-        effectiveFrom: timing.effectiveFrom,
-        lastAttestedAt: timing.issuedAt,
-        expiresAt: timing.expiresAt,
-        revokedAt: null,
-      },
-      create: {
-        recipientId,
-        assetNetworkId,
-        addressRaw: createAttestationDto.address,
-        addressRawCiphertext: this.sealOptionalString(
-          createAttestationDto.address,
-        ),
-        addressNormalized: normalizedFields.address,
-        addressNormalizedBlindIndex: this.buildAddressBlindIndex(
-          normalizedFields.address,
-        ),
-        memoValue: normalizedFields.memo,
-        status: DestinationStatus.ACTIVE,
-        isDefault: true,
-        effectiveFrom: timing.effectiveFrom,
-        lastAttestedAt: timing.issuedAt,
-        expiresAt: timing.expiresAt,
-      },
-    });
+    const destinationData = {
+      addressRaw: null,
+      addressRawCiphertext: this.sealOptionalString(
+        createAttestationDto.address,
+      ),
+      addressNormalized: null,
+      addressNormalizedBlindIndex,
+      status: DestinationStatus.ACTIVE,
+      isDefault: true,
+      effectiveFrom: timing.effectiveFrom,
+      lastAttestedAt: timing.issuedAt,
+      expiresAt: timing.expiresAt,
+      revokedAt: null,
+    };
+
+    destination = destination
+      ? await transaction.recipientDestination.update({
+          where: {
+            id: destination.id,
+          },
+          data: destinationData,
+        })
+      : await transaction.recipientDestination.create({
+          data: {
+            recipientId,
+            assetNetworkId,
+            memoValue: normalizedFields.memo,
+            ...destinationData,
+          },
+        });
 
     return destination;
   }

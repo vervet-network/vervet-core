@@ -1665,14 +1665,27 @@ async function ensureResolutionRequests(params: {
   const resolveRequestedAt = new Date(now - 1000 * 60 * 60 * 26);
   const confirmRequestedAt = new Date(now - 1000 * 60 * 60 * 20);
   const verifyRequestedAt = new Date(now - 1000 * 60 * 60 * 8);
+  const bybitIdentifier =
+    params.bybitRecipient.identifier.rawValue ?? 'jane@bybit';
+  const bybitIdentifierNormalized =
+    params.bybitRecipient.identifier.normalizedValue ??
+    bybitIdentifier.toLowerCase();
+  const bybitAddress = params.bybitRecipient.destination.addressRaw ?? '';
+  const bybitAddressNormalized =
+    params.bybitRecipient.destination.addressNormalized ??
+    bybitAddress.toLowerCase();
+  const ivorypayAddress =
+    params.ivorypayRecipient.destination.addressRaw ?? '';
+  const ivorypayAddressNormalized =
+    params.ivorypayRecipient.destination.addressNormalized ??
+    ivorypayAddress.toLowerCase();
 
   const resolveRequest = await prisma.resolutionRequest.create({
     data: {
       queryType: QueryType.RESOLVE,
       requesterPartnerId: params.requesterPartnerId,
-      recipientIdentifierInput: params.bybitRecipient.identifier.rawValue,
-      recipientIdentifierNormalized:
-        params.bybitRecipient.identifier.normalizedValue,
+      recipientIdentifierInput: bybitIdentifier,
+      recipientIdentifierNormalized: bybitIdentifierNormalized,
       platformInput: null,
       chainInput: 'ethereum',
       assetInput: 'USDC',
@@ -1696,7 +1709,7 @@ async function ensureResolutionRequests(params: {
         disclosureMode: 'FULL_LABEL',
         recipientDisplayName: params.bybitRecipient.recipient.displayName,
         platform: 'bybit',
-        address: params.bybitRecipient.destination.addressRaw,
+        address: bybitAddress,
         chain: 'ethereum',
         asset: 'USDC',
         verified: true,
@@ -1723,8 +1736,8 @@ async function ensureResolutionRequests(params: {
       platformInput: 'bybit',
       chainInput: 'ethereum',
       assetInput: 'USDC',
-      providedAddressRaw: params.bybitRecipient.destination.addressRaw,
-      providedAddressNormalized: params.bybitRecipient.destination.addressNormalized,
+      providedAddressRaw: bybitAddress,
+      providedAddressNormalized: bybitAddressNormalized,
       resolvedRecipientId: params.bybitRecipient.recipient.id,
       resolvedIdentifierId: params.bybitRecipient.identifier.id,
       resolvedDestinationId: params.bybitRecipient.destination.id,
@@ -1765,15 +1778,13 @@ async function ensureResolutionRequests(params: {
     data: {
       queryType: QueryType.VERIFY_ADDRESS,
       requesterPartnerId: params.requesterPartnerId,
-      recipientIdentifierInput: params.bybitRecipient.identifier.rawValue,
-      recipientIdentifierNormalized:
-        params.bybitRecipient.identifier.normalizedValue,
+      recipientIdentifierInput: bybitIdentifier,
+      recipientIdentifierNormalized: bybitIdentifierNormalized,
       platformInput: null,
       chainInput: 'ethereum',
       assetInput: 'USDC',
-      providedAddressRaw: params.ivorypayRecipient.destination.addressRaw,
-      providedAddressNormalized:
-        params.ivorypayRecipient.destination.addressNormalized,
+      providedAddressRaw: ivorypayAddress,
+      providedAddressNormalized: ivorypayAddressNormalized,
       resolvedRecipientId: params.bybitRecipient.recipient.id,
       resolvedIdentifierId: params.bybitRecipient.identifier.id,
       resolvedDestinationId: params.bybitRecipient.destination.id,
@@ -1814,8 +1825,8 @@ async function ensureResolutionRequests(params: {
         kind: RiskSignalKind.ADDRESS_MISMATCH,
         severity: RiskLevel.HIGH,
         details: {
-          expected: params.bybitRecipient.destination.addressRaw,
-          received: params.ivorypayRecipient.destination.addressRaw,
+          expected: bybitAddress,
+          received: ivorypayAddress,
         },
       },
     ],
@@ -1832,13 +1843,13 @@ type SeedRecipientGraph = {
   };
   identifier: {
     id: string;
-    rawValue: string;
-    normalizedValue: string;
+    rawValue: string | null;
+    normalizedValue: string | null;
   };
   destination: {
     id: string;
-    addressRaw: string;
-    addressNormalized: string;
+    addressRaw: string | null;
+    addressNormalized: string | null;
   };
   attestation: {
     id: string;
@@ -1851,8 +1862,16 @@ function findRecipientSeedData(
     partner: { slug: string };
     recipients: Array<{
       recipient: { id: string; displayName: string | null };
-      identifier: { id: string; rawValue: string; normalizedValue: string };
-      destination: { id: string; addressRaw: string; addressNormalized: string };
+      identifier: {
+        id: string;
+        rawValue: string | null;
+        normalizedValue: string | null;
+      };
+      destination: {
+        id: string;
+        addressRaw: string | null;
+        addressNormalized: string | null;
+      };
       attestation: { id: string; expiresAt: Date | null };
     }>;
   }>,

@@ -73,14 +73,14 @@ export class RecipientsService {
         },
       },
       update: {
-        displayName,
+        displayName: null,
         displayNameCiphertext: this.sealOptionalString(displayName),
         status: RecipientStatus.ACTIVE,
       },
       create: {
         partnerId: params.partnerId,
         externalRecipientId,
-        displayName,
+        displayName: null,
         displayNameCiphertext: this.sealOptionalString(displayName),
         status: RecipientStatus.ACTIVE,
       },
@@ -98,31 +98,51 @@ export class RecipientsService {
     const normalizedValueBlindIndex =
       this.buildIdentifierBlindIndex(normalizedValue);
 
-    return database.recipientIdentifier.upsert({
+    const existingIdentifier = await database.recipientIdentifier.findFirst({
       where: {
-        partnerId_kind_normalizedValue: {
-          partnerId: params.partnerId,
-          kind: params.kind,
-          normalizedValue,
+        partnerId: params.partnerId,
+        kind: params.kind,
+        OR: [
+          {
+            normalizedValueBlindIndex,
+          },
+          {
+            normalizedValue,
+          },
+        ],
+      },
+      select: {
+        id: true,
+      },
+    });
+
+    if (existingIdentifier) {
+      return database.recipientIdentifier.update({
+        where: {
+          id: existingIdentifier.id,
         },
-      },
-      update: {
-        recipientId: params.recipientId,
-        rawValue,
-        rawValueCiphertext: this.sealOptionalString(rawValue),
-        normalizedValueBlindIndex,
-        status: IdentifierStatus.ACTIVE,
-        visibility: IdentifierVisibility.RESOLVABLE,
-        isPrimary: true,
-        verifiedAt: new Date(),
-      },
-      create: {
+        data: {
+          recipientId: params.recipientId,
+          rawValue: null,
+          rawValueCiphertext: this.sealOptionalString(rawValue),
+          normalizedValue: null,
+          normalizedValueBlindIndex,
+          status: IdentifierStatus.ACTIVE,
+          visibility: IdentifierVisibility.RESOLVABLE,
+          isPrimary: true,
+          verifiedAt: new Date(),
+        },
+      });
+    }
+
+    return database.recipientIdentifier.create({
+      data: {
         recipientId: params.recipientId,
         partnerId: params.partnerId,
         kind: params.kind,
-        rawValue,
+        rawValue: null,
         rawValueCiphertext: this.sealOptionalString(rawValue),
-        normalizedValue,
+        normalizedValue: null,
         normalizedValueBlindIndex,
         status: IdentifierStatus.ACTIVE,
         visibility: IdentifierVisibility.RESOLVABLE,
@@ -392,7 +412,7 @@ export class RecipientsService {
           data: {
             partnerId,
             externalRecipientId,
-            displayName,
+            displayName: null,
             displayNameCiphertext: this.sealOptionalString(displayName),
             status: RecipientStatus.ACTIVE,
             profile: createRecipientDto.profile as Prisma.InputJsonValue,
@@ -407,9 +427,9 @@ export class RecipientsService {
             partnerId,
             recipientId: recipient.id,
             kind: identifierKind,
-            rawValue: primaryIdentifier,
+            rawValue: null,
             rawValueCiphertext: this.sealOptionalString(primaryIdentifier),
-            normalizedValue: normalizedIdentifier,
+            normalizedValue: null,
             normalizedValueBlindIndex,
             status: IdentifierStatus.ACTIVE,
             visibility,
@@ -454,7 +474,7 @@ export class RecipientsService {
 
     if (updateRecipientDto.displayName !== undefined) {
       const displayName = updateRecipientDto.displayName.trim();
-      updateData.displayName = displayName.length > 0 ? displayName : null;
+      updateData.displayName = null;
       updateData.displayNameCiphertext = this.sealOptionalString(
         displayName.length > 0 ? displayName : null,
       );
@@ -539,7 +559,10 @@ export class RecipientsService {
       return {};
     }
 
-    const normalizedSearch = trimmedSearch.toLowerCase();
+    const normalizedSearch =
+      this.normalizationService.normalizeIdentifier(trimmedSearch);
+    const normalizedSearchBlindIndex =
+      this.buildIdentifierBlindIndex(normalizedSearch);
 
     return {
       OR: [
@@ -559,6 +582,9 @@ export class RecipientsService {
           identifiers: {
             some: {
               OR: [
+                {
+                  normalizedValueBlindIndex: normalizedSearchBlindIndex,
+                },
                 {
                   rawValue: {
                     contains: trimmedSearch,
@@ -628,43 +654,63 @@ export class RecipientsService {
       createdAt: recipient.createdAt.toISOString(),
       updatedAt: recipient.updatedAt.toISOString(),
       activeDestinationsCount: recipient.destinations.length,
-      identifiers: recipient.identifiers.map((identifier) => ({
-        id: identifier.id,
-        kind: identifier.kind,
-        rawValue: this.readProtectedString(
+      identifiers: recipient.identifiers.map((identifier) => {
+        const rawValue = this.readProtectedString(
           identifier.rawValue,
           identifier.rawValueCiphertext,
-        ),
-        normalizedValue: identifier.normalizedValue,
-        status: identifier.status,
-        visibility: identifier.visibility,
-        isPrimary: identifier.isPrimary,
-        verifiedAt: identifier.verifiedAt?.toISOString() ?? null,
-        expiresAt: identifier.expiresAt?.toISOString() ?? null,
-        updatedAt: identifier.updatedAt.toISOString(),
-      })),
-      currentDestinations: recipient.destinations.map((destination) => ({
-        id: destination.id,
-        address: this.readProtectedString(
+        );
+
+        return {
+          id: identifier.id,
+          kind: identifier.kind,
+          rawValue,
+          normalizedValue:
+            identifier.normalizedValue ??
+            (rawValue
+              ? this.normalizationService.normalizeIdentifier(rawValue)
+              : null),
+          status: identifier.status,
+          visibility: identifier.visibility,
+          isPrimary: identifier.isPrimary,
+          verifiedAt: identifier.verifiedAt?.toISOString() ?? null,
+          expiresAt: identifier.expiresAt?.toISOString() ?? null,
+          updatedAt: identifier.updatedAt.toISOString(),
+        };
+      }),
+      currentDestinations: recipient.destinations.map((destination) => {
+        const address = this.readProtectedString(
           destination.addressRaw,
           destination.addressRawCiphertext,
-        ),
-        memo: destination.memoValue || null,
-        status: destination.status,
-        isDefault: destination.isDefault,
-        effectiveFrom: destination.effectiveFrom.toISOString(),
-        expiresAt: destination.expiresAt?.toISOString() ?? null,
-        lastAttestedAt: destination.lastAttestedAt?.toISOString() ?? null,
-        assetNetwork: {
-          id: destination.assetNetwork.id,
-          assetCode: destination.assetNetwork.asset.code,
-          assetSymbol: destination.assetNetwork.asset.symbol,
-          chain: destination.assetNetwork.chain.slug,
-          chainDisplayName: destination.assetNetwork.chain.displayName,
-          tokenStandard: destination.assetNetwork.standard,
-          contractAddress: destination.assetNetwork.contractAddressRaw,
-        },
-      })),
+        );
+
+        return {
+          id: destination.id,
+          address,
+          normalizedAddress:
+            destination.addressNormalized ??
+            (address
+              ? this.normalizationService.normalizeAddress(
+                  destination.assetNetwork.chain.slug,
+                  address,
+                )
+              : null),
+          memo: destination.memoValue || null,
+          status: destination.status,
+          isDefault: destination.isDefault,
+          effectiveFrom: destination.effectiveFrom.toISOString(),
+          expiresAt: destination.expiresAt?.toISOString() ?? null,
+          lastAttestedAt: destination.lastAttestedAt?.toISOString() ?? null,
+          assetNetwork: {
+            id: destination.assetNetwork.id,
+            assetCode: destination.assetNetwork.asset.code,
+            assetSymbol: destination.assetNetwork.asset.symbol,
+            chain: destination.assetNetwork.chain.slug,
+            chainDisplayName: destination.assetNetwork.chain.displayName,
+            tokenStandard: destination.assetNetwork.standard,
+            contractAddress: destination.assetNetwork.contractAddressRaw,
+          },
+        };
+      }),
     };
   }
 

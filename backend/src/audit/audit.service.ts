@@ -48,6 +48,7 @@ export class AuditService {
     writer?: AuditWriter,
   ): Promise<void> {
     const prismaWriter = writer ?? this.prismaService;
+    const metadataCiphertext = this.sealJsonValue(input.metadata);
 
     await prismaWriter.auditLog.create({
       data: {
@@ -59,7 +60,12 @@ export class AuditService {
         entityType: input.entityType,
         entityId: input.entityId,
         summary: input.summary ?? null,
-        metadata: input.metadata,
+        ...(input.metadata === undefined
+          ? {}
+          : {
+              metadata: {},
+              metadataCiphertext,
+            }),
       },
     });
   }
@@ -68,7 +74,7 @@ export class AuditService {
     partnerId: string,
     params: ListPartnerAuditLogsParams,
   ) {
-    return this.prismaService.auditLog.findMany({
+    const auditLogs = await this.prismaService.auditLog.findMany({
       where: {
         subjectPartnerId: partnerId,
         action: params.action,
@@ -89,13 +95,16 @@ export class AuditService {
         entityId: true,
         summary: true,
         metadata: true,
+        metadataCiphertext: true,
         createdAt: true,
       },
     });
+
+    return auditLogs.map((auditLog) => this.serializeAuditLog(auditLog));
   }
 
   async getPartnerAuditLog(partnerId: string, eventId: string) {
-    return this.prismaService.auditLog.findFirst({
+    const auditLog = await this.prismaService.auditLog.findFirst({
       where: {
         id: eventId,
         subjectPartnerId: partnerId,
@@ -109,9 +118,12 @@ export class AuditService {
         entityId: true,
         summary: true,
         metadata: true,
+        metadataCiphertext: true,
         createdAt: true,
       },
     });
+
+    return auditLog ? this.serializeAuditLog(auditLog) : null;
   }
 
   async listPartnerAuditExports(partnerId: string) {
@@ -182,14 +194,18 @@ export class AuditService {
         entityId: true,
         summary: true,
         metadata: true,
+        metadataCiphertext: true,
         createdAt: true,
       },
     });
+    const serializedAuditLogs = auditLogs.map((auditLog) =>
+      this.serializeAuditLog(auditLog),
+    );
 
     const serializedContent =
       createAuditExportDto.format === AuditExportFormat.JSON
-        ? JSON.stringify(auditLogs, null, 2)
-        : this.serializeAuditLogsCsv(auditLogs);
+        ? JSON.stringify(serializedAuditLogs, null, 2)
+        : this.serializeAuditLogsCsv(serializedAuditLogs);
     const fileExtension =
       createAuditExportDto.format === AuditExportFormat.JSON ? 'json' : 'csv';
     const mimeType =
@@ -367,6 +383,53 @@ export class AuditService {
         infer: true,
       }),
     );
+  }
+
+  private serializeAuditLog<
+    T extends {
+      metadata: Prisma.JsonValue | null;
+      metadataCiphertext: string | null;
+    },
+  >(auditLog: T) {
+    const { metadata, metadataCiphertext, ...rest } = auditLog;
+
+    return {
+      ...rest,
+      metadata: this.readProtectedJsonValue(metadata, metadataCiphertext),
+    };
+  }
+
+  private sealJsonValue(
+    value: Prisma.InputJsonValue | Prisma.JsonValue | null | undefined,
+  ): string | null {
+    if (value === undefined || value === null) {
+      return null;
+    }
+
+    return sealString(
+      JSON.stringify(value),
+      this.configService.get('DATA_ENCRYPTION_MASTER_SECRET', {
+        infer: true,
+      }),
+    );
+  }
+
+  private readProtectedJsonValue(
+    plaintextValue: Prisma.JsonValue | null | undefined,
+    ciphertextValue: string | null | undefined,
+  ): Prisma.JsonValue | null {
+    if (ciphertextValue) {
+      return JSON.parse(
+        openSealedString(
+          ciphertextValue,
+          this.configService.get('DATA_ENCRYPTION_MASTER_SECRET', {
+            infer: true,
+          }),
+        ),
+      ) as Prisma.JsonValue;
+    }
+
+    return plaintextValue ?? null;
   }
 
   private async shouldEncryptAuditExports(partnerId: string): Promise<boolean> {
