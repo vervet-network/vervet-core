@@ -605,12 +605,17 @@ model Attestation {
   assetNetworkId             String?
   destinationId              String?
   recipientIdentifierSnapshot String
+  recipientIdentifierSnapshotCiphertext String?               @db.Text
   displayNameSnapshot        String?
+  displayNameSnapshotCiphertext String?                        @db.Text
   addressRaw                 String?
+  addressRawCiphertext       String?                           @db.Text
   addressNormalized          String?
   memoValue                  String                @default("")
   canonicalPayload           String                @db.Text
+  canonicalPayloadCiphertext String?               @db.Text
   payload                    Json
+  payloadCiphertext          String?               @db.Text
   payloadHash                String
   signature                  String                @db.Text
   sequenceNumber             BigInt
@@ -644,11 +649,13 @@ model ResolutionRequest {
   requesterPartnerId        String?
   resolutionBatchRunId      String?
   recipientIdentifierInput  String
+  recipientIdentifierInputCiphertext String?       @db.Text
   recipientIdentifierNormalized String
   platformInput             String?
   chainInput                String
   assetInput                String
   providedAddressRaw        String?
+  providedAddressRawCiphertext String?             @db.Text
   providedAddressNormalized String?
   resolvedRecipientId       String?
   resolvedIdentifierId      String?
@@ -665,7 +672,9 @@ model ResolutionRequest {
   respondedAt               DateTime?
   retentionExpiresAt        DateTime?
   responseData              Json?
+  responseDataCiphertext    String?                @db.Text
   metadata                  Json?
+  metadataCiphertext        String?                @db.Text
   requesterPartner          Partner?            @relation("RequesterPartner", fields: [requesterPartnerId], references: [id], onDelete: SetNull)
   resolutionBatchRun        ResolutionBatchRun? @relation(fields: [resolutionBatchRunId], references: [id], onDelete: SetNull)
   resolvedRecipient         Recipient?          @relation("ResolvedRecipient", fields: [resolvedRecipientId], references: [id], onDelete: SetNull)
@@ -712,13 +721,16 @@ model ResolutionBatchRow {
   rowIndex                 Int
   clientReference          String?
   recipientIdentifierInput String
+  recipientIdentifierInputCiphertext String?      @db.Text
   submittedAddressRaw      String
+  submittedAddressRawCiphertext String?           @db.Text
   outcome                  ResolutionOutcome
   riskLevel                RiskLevel
   recommendation           String?
   flags                    String[]
   retentionExpiresAt       DateTime?
   responseData             Json?
+  responseDataCiphertext   String?                @db.Text
   createdAt                DateTime           @default(now())
   batchRun                 ResolutionBatchRun @relation(fields: [batchRunId], references: [id], onDelete: Cascade)
 

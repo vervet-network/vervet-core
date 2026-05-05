@@ -55,6 +55,19 @@ export class PartnerAccountController {
     return apiResponse(metadata);
   }
 
+  @Get('dashboard-bootstrap')
+  @RequireCredentialScopes('partners:read')
+  async getDashboardBootstrap(
+    @AuthenticatedPartnerContext() authenticatedPartner: AuthenticatedPartner,
+  ) {
+    const bootstrap =
+      await this.dashboardMetadataService.getPartnerDashboardBootstrap(
+        authenticatedPartner,
+      );
+
+    return apiResponse(bootstrap);
+  }
+
   @Get('plan-usage')
   @RequireCredentialScopes('partners:read')
   async getPartnerPlanUsage(

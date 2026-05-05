@@ -23,7 +23,10 @@ import {
 import type { EncryptedFieldDto } from '../common/security/encrypted-field.dto';
 import { AuditService } from '../audit/audit.service';
 import { buildBlindIndex } from '../common/security/blind-index.util';
-import { sealString } from '../common/security/sealed-data.util';
+import {
+  openSealedString,
+  sealString,
+} from '../common/security/sealed-data.util';
 import type { EnvironmentVariables } from '../config/environment';
 import { PartnersService } from '../partners/partners.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -217,6 +220,9 @@ export class AttestationsService {
             normalizedAttestationFields,
             timing,
           );
+          const payload = JSON.parse(
+            normalizedAttestationFields.canonicalPayload,
+          ) as Prisma.InputJsonValue;
 
           const attestation = await transaction.attestation.create({
             data: {
@@ -228,14 +234,25 @@ export class AttestationsService {
               assetNetworkId: corridor.assetNetwork.id,
               destinationId: destination.id,
               recipientIdentifierSnapshot: identifier.normalizedValue,
+              recipientIdentifierSnapshotCiphertext: this.sealOptionalString(
+                identifier.normalizedValue,
+              ),
               displayNameSnapshot: recipient.displayName,
+              displayNameSnapshotCiphertext: this.sealOptionalString(
+                recipient.displayName,
+              ),
               addressRaw: resolvedCreateAttestationDto.address,
+              addressRawCiphertext: this.sealOptionalString(
+                resolvedCreateAttestationDto.address,
+              ),
               addressNormalized: normalizedAttestationFields.address,
               memoValue: normalizedAttestationFields.memo,
               canonicalPayload: normalizedAttestationFields.canonicalPayload,
-              payload: JSON.parse(
+              canonicalPayloadCiphertext: this.sealOptionalString(
                 normalizedAttestationFields.canonicalPayload,
-              ) as Prisma.InputJsonValue,
+              ),
+              payload,
+              payloadCiphertext: this.sealJsonValue(payload),
               payloadHash: normalizedAttestationFields.payloadHash,
               signature: resolvedCreateAttestationDto.signature.trim(),
               sequenceNumber: BigInt(
@@ -605,6 +622,63 @@ export class AttestationsService {
     );
   }
 
+  private sealJsonValue(
+    value: Prisma.InputJsonValue | null | undefined,
+  ): string | null {
+    if (value === null || value === undefined) {
+      return null;
+    }
+
+    return sealString(
+      JSON.stringify(value),
+      this.configService.get('DATA_ENCRYPTION_MASTER_SECRET', {
+        infer: true,
+      }),
+    );
+  }
+
+  private readProtectedString(
+    plaintextValue: string | null | undefined,
+    ciphertextValue: string | null | undefined,
+  ): string | null {
+    if (typeof plaintextValue === 'string' && plaintextValue.length > 0) {
+      return plaintextValue;
+    }
+
+    if (!ciphertextValue) {
+      return null;
+    }
+
+    return openSealedString(
+      ciphertextValue,
+      this.configService.get('DATA_ENCRYPTION_MASTER_SECRET', {
+        infer: true,
+      }),
+    );
+  }
+
+  private readProtectedJsonValue(
+    plaintextValue: Prisma.JsonValue | null | undefined,
+    ciphertextValue: string | null | undefined,
+  ): Prisma.JsonValue | null {
+    if (plaintextValue !== null && plaintextValue !== undefined) {
+      return plaintextValue;
+    }
+
+    if (!ciphertextValue) {
+      return null;
+    }
+
+    return JSON.parse(
+      openSealedString(
+        ciphertextValue,
+        this.configService.get('DATA_ENCRYPTION_MASTER_SECRET', {
+          infer: true,
+        }),
+      ),
+    ) as Prisma.JsonValue;
+  }
+
   private buildAddressBlindIndex(normalizedAddress: string): string {
     return buildBlindIndex(
       normalizedAddress,
@@ -731,12 +805,21 @@ export class AttestationsService {
       verificationStatus: attestation.verificationStatus,
       recipientId: attestation.recipientId,
       recipientExternalId: attestation.recipient.externalRecipientId,
-      recipientDisplayName: attestation.displayNameSnapshot,
-      recipientIdentifier: attestation.recipientIdentifierSnapshot,
+      recipientDisplayName: this.readProtectedString(
+        attestation.displayNameSnapshot,
+        attestation.displayNameSnapshotCiphertext,
+      ),
+      recipientIdentifier: this.readProtectedString(
+        attestation.recipientIdentifierSnapshot,
+        attestation.recipientIdentifierSnapshotCiphertext,
+      ),
       chain: attestation.assetNetwork?.chain.slug ?? null,
       assetCode: attestation.assetNetwork?.asset.code ?? null,
       assetSymbol: attestation.assetNetwork?.asset.symbol ?? null,
-      address: attestation.addressRaw,
+      address: this.readProtectedString(
+        attestation.addressRaw,
+        attestation.addressRawCiphertext,
+      ),
       memo: attestation.memoValue || null,
       destinationId: attestation.destinationId,
       destinationStatus: attestation.destination?.status ?? null,
@@ -787,33 +870,56 @@ export class AttestationsService {
       return null;
     }
 
+    const canonicalPayload =
+      this.readProtectedString(
+        attestation.canonicalPayload,
+        attestation.canonicalPayloadCiphertext,
+      ) ?? attestation.canonicalPayload;
+    const payload =
+      this.readProtectedJsonValue(
+        attestation.payload,
+        attestation.payloadCiphertext,
+      ) ?? attestation.payload;
+
     return {
       id: attestation.id,
       attestationType: attestation.attestationType,
       verificationStatus: attestation.verificationStatus,
-      canonicalPayload: attestation.canonicalPayload,
-      payload: attestation.payload,
+      canonicalPayload,
+      payload,
       payloadHash: attestation.payloadHash,
       signature: attestation.signature,
       partnerId: attestation.partnerId,
       recipient: {
         id: attestation.recipient.id,
         externalRecipientId: attestation.recipient.externalRecipientId,
-        displayName: attestation.displayNameSnapshot,
-        identifier: attestation.recipientIdentifierSnapshot,
+        displayName: this.readProtectedString(
+          attestation.displayNameSnapshot,
+          attestation.displayNameSnapshotCiphertext,
+        ),
+        identifier: this.readProtectedString(
+          attestation.recipientIdentifierSnapshot,
+          attestation.recipientIdentifierSnapshotCiphertext,
+        ),
       },
       identifier: attestation.identifier
         ? {
             id: attestation.identifier.id,
             kind: attestation.identifier.kind,
-            rawValue: attestation.identifier.rawValue,
+            rawValue: this.readProtectedString(
+              attestation.identifier.rawValue,
+              attestation.identifier.rawValueCiphertext,
+            ),
             normalizedValue: attestation.identifier.normalizedValue,
           }
         : null,
       destination: attestation.destination
         ? {
             id: attestation.destination.id,
-            address: attestation.destination.addressRaw,
+            address: this.readProtectedString(
+              attestation.destination.addressRaw,
+              attestation.destination.addressRawCiphertext,
+            ),
             normalizedAddress: attestation.destination.addressNormalized,
             memoValue: attestation.destination.memoValue || null,
             status: attestation.destination.status,

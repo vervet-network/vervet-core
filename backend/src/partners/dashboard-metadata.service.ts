@@ -78,43 +78,28 @@ export class DashboardMetadataService {
   async getPartnerDashboardMetadata(
     authenticatedPartner: AuthenticatedPartner,
   ) {
-    const [partnerProfile, assetNetworks, sandboxExamples, activeSigningKey] =
-      await Promise.all([
-        this.partnersService.getPartnerProfile(authenticatedPartner),
-        this.listActiveAssetNetworks(),
-        this.buildSandboxExamples(),
-        this.prismaService.partnerSigningKey.findFirst({
-          where: {
-            partnerId: authenticatedPartner.partnerId,
-            status: 'ACTIVE',
-          },
-          orderBy: {
-            createdAt: 'asc',
-          },
-          select: {
-            keyId: true,
-          },
-        }),
-      ]);
+    const partnerProfile =
+      await this.partnersService.getPartnerProfile(authenticatedPartner);
+
+    return this.buildPartnerDashboardMetadata(
+      authenticatedPartner,
+      partnerProfile,
+    );
+  }
+
+  async getPartnerDashboardBootstrap(
+    authenticatedPartner: AuthenticatedPartner,
+  ) {
+    const partnerProfile =
+      await this.partnersService.getPartnerProfile(authenticatedPartner);
+    const metadata = await this.buildPartnerDashboardMetadata(
+      authenticatedPartner,
+      partnerProfile,
+    );
 
     return {
-      assetNetworks,
-      optionSets: this.buildDashboardOptionSets(),
-      onboarding: {
-        actionLabels: this.buildOnboardingActionLabels(),
-        blockedReasonDescriptions: productionApprovalBlockedReasonDescriptions,
-        taskDefinitions: this.buildOnboardingTaskDefinitions(),
-      },
-      guidance: this.buildGuidance(
-        partnerProfile,
-        assetNetworks,
-        activeSigningKey?.keyId ?? null,
-      ),
-      sandbox: {
-        presets: sandboxExamples.presets,
-        sampleResponse: sandboxExamples.sampleResponse,
-        batchDefaultInput: sandboxExamples.batchDefaultInput,
-      },
+      partnerProfile,
+      metadata,
     };
   }
 
@@ -217,6 +202,49 @@ export class DashboardMetadataService {
         value.label,
       ]),
     );
+  }
+
+  private async buildPartnerDashboardMetadata(
+    authenticatedPartner: AuthenticatedPartner,
+    partnerProfile: PartnerProfileSummary,
+  ) {
+    const [assetNetworks, sandboxExamples, activeSigningKey] =
+      await Promise.all([
+        this.listActiveAssetNetworks(),
+        this.buildSandboxExamples(),
+        this.prismaService.partnerSigningKey.findFirst({
+          where: {
+            partnerId: authenticatedPartner.partnerId,
+            status: 'ACTIVE',
+          },
+          orderBy: {
+            createdAt: 'asc',
+          },
+          select: {
+            keyId: true,
+          },
+        }),
+      ]);
+
+    return {
+      assetNetworks,
+      optionSets: this.buildDashboardOptionSets(),
+      onboarding: {
+        actionLabels: this.buildOnboardingActionLabels(),
+        blockedReasonDescriptions: productionApprovalBlockedReasonDescriptions,
+        taskDefinitions: this.buildOnboardingTaskDefinitions(),
+      },
+      guidance: this.buildGuidance(
+        partnerProfile,
+        assetNetworks,
+        activeSigningKey?.keyId ?? null,
+      ),
+      sandbox: {
+        presets: sandboxExamples.presets,
+        sampleResponse: sandboxExamples.sampleResponse,
+        batchDefaultInput: sandboxExamples.batchDefaultInput,
+      },
+    };
   }
 
   private buildOnboardingTaskDefinitions() {

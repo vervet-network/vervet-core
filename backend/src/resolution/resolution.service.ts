@@ -29,6 +29,10 @@ import {
   EncryptedSubmissionService,
   type PartnerEncryptedSubmissionPolicy,
 } from '../common/security/encrypted-submission.service';
+import {
+  openSealedString,
+  sealString,
+} from '../common/security/sealed-data.util';
 import { NormalizationService } from '../common/normalization/normalization.service';
 import type { EnvironmentVariables } from '../config/environment';
 import { PrismaService } from '../prisma/prisma.service';
@@ -779,22 +783,30 @@ export class ResolutionService {
             lookup: evaluation.lookup,
           });
 
+          const batchRowResponseData = {
+            ...evaluation.response,
+            lookupMode: rowLookupMode,
+          } as Prisma.InputJsonObject;
+
           await this.prismaService.resolutionBatchRow.create({
             data: {
               batchRunId: batchRun.id,
               rowIndex: index,
               clientReference: row.clientReference?.trim() || null,
               recipientIdentifierInput: rowRecipientIdentifierInput,
+              recipientIdentifierInputCiphertext: this.sealOptionalString(
+                rowRecipientIdentifierInput,
+              ),
               submittedAddressRaw: rowAddressInput,
+              submittedAddressRawCiphertext:
+                this.sealOptionalString(rowAddressInput),
               outcome: evaluation.lookup.outcome,
               riskLevel: evaluation.lookup.riskLevel,
               recommendation: evaluation.lookup.recommendation,
               flags: evaluation.lookup.flags,
               retentionExpiresAt,
-              responseData: {
-                ...evaluation.response,
-                lookupMode: rowLookupMode,
-              },
+              responseData: batchRowResponseData,
+              responseDataCiphertext: this.sealJsonValue(batchRowResponseData),
             },
           });
 
@@ -867,22 +879,29 @@ export class ResolutionService {
             lookup: evaluation.lookup,
           });
 
+          const batchRowResponseData = {
+            ...evaluation.response,
+            lookupMode: rowLookupMode,
+          } as Prisma.InputJsonObject;
+
           await this.prismaService.resolutionBatchRow.create({
             data: {
               batchRunId: batchRun.id,
               rowIndex: index,
               clientReference: row.clientReference?.trim() || null,
               recipientIdentifierInput: rowPlatformInput,
+              recipientIdentifierInputCiphertext:
+                this.sealOptionalString(rowPlatformInput),
               submittedAddressRaw: rowAddressInput,
+              submittedAddressRawCiphertext:
+                this.sealOptionalString(rowAddressInput),
               outcome: evaluation.lookup.outcome,
               riskLevel: evaluation.lookup.riskLevel,
               recommendation: evaluation.lookup.recommendation,
               flags: evaluation.lookup.flags,
               retentionExpiresAt,
-              responseData: {
-                ...evaluation.response,
-                lookupMode: rowLookupMode,
-              },
+              responseData: batchRowResponseData,
+              responseDataCiphertext: this.sealJsonValue(batchRowResponseData),
             },
           });
 
@@ -933,7 +952,12 @@ export class ResolutionService {
             clientReference: row.clientReference?.trim() || null,
             recipientIdentifierInput:
               rowRecipientIdentifierInput || row.platform?.trim() || '',
+            recipientIdentifierInputCiphertext: this.sealOptionalString(
+              rowRecipientIdentifierInput || row.platform?.trim() || '',
+            ),
             submittedAddressRaw: rowAddressInput,
+            submittedAddressRawCiphertext:
+              this.sealOptionalString(rowAddressInput),
             outcome: ResolutionOutcome.ERROR,
             riskLevel: RiskLevel.HIGH,
             recommendation:
@@ -941,6 +965,7 @@ export class ResolutionService {
             flags: [RiskSignalKind.ADDRESS_MISMATCH],
             retentionExpiresAt,
             responseData: rowResponse,
+            responseDataCiphertext: this.sealJsonValue(rowResponse),
           },
         });
       }
@@ -1069,10 +1094,12 @@ export class ResolutionService {
         id: true,
         queryType: true,
         recipientIdentifierInput: true,
+        recipientIdentifierInputCiphertext: true,
         platformInput: true,
         chainInput: true,
         assetInput: true,
         providedAddressRaw: true,
+        providedAddressRawCiphertext: true,
         outcome: true,
         riskLevel: true,
         recommendation: true,
@@ -1080,27 +1107,46 @@ export class ResolutionService {
         requestedAt: true,
         respondedAt: true,
         metadata: true,
+        metadataCiphertext: true,
         responseData: true,
+        responseDataCiphertext: true,
       },
     });
 
-    return logs.map((log) => ({
-      id: log.id,
-      queryType: log.queryType,
-      recipientIdentifier: log.recipientIdentifierInput,
-      platform: log.platformInput,
-      chain: log.chainInput,
-      asset: log.assetInput,
-      providedAddress: log.providedAddressRaw,
-      outcome: log.outcome,
-      riskLevel: log.riskLevel,
-      recommendation: log.recommendation,
-      flags: log.flags,
-      lookupDirection: this.resolveLookupDirection(log.queryType, log.metadata),
-      disclosureMode: this.readDisclosureMode(log.responseData, log.metadata),
-      requestedAt: log.requestedAt.toISOString(),
-      respondedAt: log.respondedAt?.toISOString() ?? null,
-    }));
+    return logs.map((log) => {
+      const metadata = this.readProtectedJsonValue(
+        log.metadata,
+        log.metadataCiphertext,
+      );
+      const responseData = this.readProtectedJsonValue(
+        log.responseData,
+        log.responseDataCiphertext,
+      );
+
+      return {
+        id: log.id,
+        queryType: log.queryType,
+        recipientIdentifier: this.readProtectedString(
+          log.recipientIdentifierInput,
+          log.recipientIdentifierInputCiphertext,
+        ),
+        platform: log.platformInput,
+        chain: log.chainInput,
+        asset: log.assetInput,
+        providedAddress: this.readProtectedString(
+          log.providedAddressRaw,
+          log.providedAddressRawCiphertext,
+        ),
+        outcome: log.outcome,
+        riskLevel: log.riskLevel,
+        recommendation: log.recommendation,
+        flags: log.flags,
+        lookupDirection: this.resolveLookupDirection(log.queryType, metadata),
+        disclosureMode: this.readDisclosureMode(responseData, metadata),
+        requestedAt: log.requestedAt.toISOString(),
+        respondedAt: log.respondedAt?.toISOString() ?? null,
+      };
+    });
   }
 
   async getResolutionLog(partnerId: string, requestId: string) {
@@ -1115,12 +1161,14 @@ export class ResolutionService {
             id: true,
             externalRecipientId: true,
             displayName: true,
+            displayNameCiphertext: true,
           },
         },
         resolvedIdentifier: {
           select: {
             id: true,
             rawValue: true,
+            rawValueCiphertext: true,
             normalizedValue: true,
             kind: true,
           },
@@ -1129,6 +1177,7 @@ export class ResolutionService {
           select: {
             id: true,
             addressRaw: true,
+            addressRawCiphertext: true,
             addressNormalized: true,
             memoValue: true,
             status: true,
@@ -1158,15 +1207,30 @@ export class ResolutionService {
       return null;
     }
 
+    const metadata = this.readProtectedJsonValue(
+      log.metadata,
+      log.metadataCiphertext,
+    );
+    const responseData = this.readProtectedJsonValue(
+      log.responseData,
+      log.responseDataCiphertext,
+    );
+
     return {
       id: log.id,
       queryType: log.queryType,
-      recipientIdentifierInput: log.recipientIdentifierInput,
+      recipientIdentifierInput: this.readProtectedString(
+        log.recipientIdentifierInput,
+        log.recipientIdentifierInputCiphertext,
+      ),
       recipientIdentifierNormalized: log.recipientIdentifierNormalized,
       platformInput: log.platformInput,
       chainInput: log.chainInput,
       assetInput: log.assetInput,
-      providedAddressRaw: log.providedAddressRaw,
+      providedAddressRaw: this.readProtectedString(
+        log.providedAddressRaw,
+        log.providedAddressRawCiphertext,
+      ),
       providedAddressNormalized: log.providedAddressNormalized,
       outcome: log.outcome,
       riskLevel: log.riskLevel,
@@ -1174,13 +1238,43 @@ export class ResolutionService {
       flags: log.flags,
       requestedAt: log.requestedAt.toISOString(),
       respondedAt: log.respondedAt?.toISOString() ?? null,
-      lookupDirection: this.resolveLookupDirection(log.queryType, log.metadata),
-      disclosureMode: this.readDisclosureMode(log.responseData, log.metadata),
-      responseData: log.responseData,
-      metadata: log.metadata,
-      resolvedRecipient: log.resolvedRecipient,
-      resolvedIdentifier: log.resolvedIdentifier,
-      resolvedDestination: log.resolvedDestination,
+      lookupDirection: this.resolveLookupDirection(log.queryType, metadata),
+      disclosureMode: this.readDisclosureMode(responseData, metadata),
+      responseData,
+      metadata,
+      resolvedRecipient: log.resolvedRecipient
+        ? {
+            id: log.resolvedRecipient.id,
+            externalRecipientId: log.resolvedRecipient.externalRecipientId,
+            displayName: this.readProtectedString(
+              log.resolvedRecipient.displayName,
+              log.resolvedRecipient.displayNameCiphertext,
+            ),
+          }
+        : null,
+      resolvedIdentifier: log.resolvedIdentifier
+        ? {
+            id: log.resolvedIdentifier.id,
+            rawValue: this.readProtectedString(
+              log.resolvedIdentifier.rawValue,
+              log.resolvedIdentifier.rawValueCiphertext,
+            ),
+            normalizedValue: log.resolvedIdentifier.normalizedValue,
+            kind: log.resolvedIdentifier.kind,
+          }
+        : null,
+      resolvedDestination: log.resolvedDestination
+        ? {
+            id: log.resolvedDestination.id,
+            addressRaw: this.readProtectedString(
+              log.resolvedDestination.addressRaw,
+              log.resolvedDestination.addressRawCiphertext,
+            ),
+            addressNormalized: log.resolvedDestination.addressNormalized,
+            memoValue: log.resolvedDestination.memoValue,
+            status: log.resolvedDestination.status,
+          }
+        : null,
       resolvedAttestation: log.resolvedAttestation
         ? {
             ...log.resolvedAttestation,
@@ -1908,6 +2002,7 @@ export class ResolutionService {
       select: {
         requestFingerprint: true,
         responseData: true,
+        responseDataCiphertext: true,
       },
     });
 
@@ -1921,7 +2016,13 @@ export class ResolutionService {
       );
     }
 
-    return storedRequest;
+    return {
+      requestFingerprint: storedRequest.requestFingerprint,
+      responseData: this.readProtectedJsonValue(
+        storedRequest.responseData,
+        storedRequest.responseDataCiphertext,
+      ),
+    };
   }
 
   private buildRequestFingerprint(params: {
@@ -2037,11 +2138,15 @@ export class ResolutionService {
       requesterPartnerId: params.requesterPartnerId,
       resolutionBatchRunId: params.resolutionBatchRunId ?? null,
       recipientIdentifierInput: params.recipientIdentifier,
+      recipientIdentifierInputCiphertext: this.sealOptionalString(
+        params.recipientIdentifier,
+      ),
       recipientIdentifierNormalized: params.recipientIdentifierNormalized,
       platformInput: params.platformInput,
       chainInput: params.chainInput,
       assetInput: params.assetInput,
       providedAddressRaw: params.address,
+      providedAddressRawCiphertext: this.sealOptionalString(params.address),
       providedAddressNormalized: params.normalizedAddress,
       resolvedRecipientId: params.lookup.recipientId ?? null,
       resolvedIdentifierId: params.lookup.identifierId ?? null,
@@ -2063,12 +2168,16 @@ export class ResolutionService {
       requestData.requestFingerprint = params.requestFingerprint;
     }
 
-    if (params.responseData) {
+    if (params.responseData !== null) {
       requestData.responseData = params.responseData;
+      requestData.responseDataCiphertext = this.sealJsonValue(
+        params.responseData,
+      );
     }
 
     if (params.metadata !== undefined) {
       requestData.metadata = params.metadata;
+      requestData.metadataCiphertext = this.sealJsonValue(params.metadata);
     }
 
     const request = await this.prismaService.resolutionRequest.create({
@@ -2089,6 +2198,76 @@ export class ResolutionService {
     }
 
     return request;
+  }
+
+  private sealOptionalString(value: string | null | undefined): string | null {
+    if (!value) {
+      return null;
+    }
+
+    return sealString(
+      value,
+      this.configService.get('DATA_ENCRYPTION_MASTER_SECRET', {
+        infer: true,
+      }),
+    );
+  }
+
+  private sealJsonValue(
+    value: Prisma.InputJsonValue | Prisma.JsonValue | null | undefined,
+  ): string | null {
+    if (value === null || value === undefined) {
+      return null;
+    }
+
+    return sealString(
+      JSON.stringify(value),
+      this.configService.get('DATA_ENCRYPTION_MASTER_SECRET', {
+        infer: true,
+      }),
+    );
+  }
+
+  private readProtectedString(
+    plaintextValue: string | null | undefined,
+    ciphertextValue: string | null | undefined,
+  ): string | null {
+    if (typeof plaintextValue === 'string' && plaintextValue.length > 0) {
+      return plaintextValue;
+    }
+
+    if (!ciphertextValue) {
+      return null;
+    }
+
+    return openSealedString(
+      ciphertextValue,
+      this.configService.get('DATA_ENCRYPTION_MASTER_SECRET', {
+        infer: true,
+      }),
+    );
+  }
+
+  private readProtectedJsonValue(
+    plaintextValue: Prisma.JsonValue | null | undefined,
+    ciphertextValue: string | null | undefined,
+  ): Prisma.JsonValue | null {
+    if (plaintextValue !== null && plaintextValue !== undefined) {
+      return plaintextValue;
+    }
+
+    if (!ciphertextValue) {
+      return null;
+    }
+
+    return JSON.parse(
+      openSealedString(
+        ciphertextValue,
+        this.configService.get('DATA_ENCRYPTION_MASTER_SECRET', {
+          infer: true,
+        }),
+      ),
+    ) as Prisma.JsonValue;
   }
 
   private isUniqueConstraintError(error: unknown): boolean {
