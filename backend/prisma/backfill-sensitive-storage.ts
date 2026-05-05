@@ -1,8 +1,13 @@
 import { Prisma, PrismaClient } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
 import { buildBlindIndex } from '../src/common/security/blind-index.util';
 import { sealString } from '../src/common/security/sealed-data.util';
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({
+    connectionString: process.env.DATABASE_URL!,
+  }),
+});
 const batchSize = Number(process.env.PRIVACY_BACKFILL_BATCH_SIZE ?? 100);
 const minimizePlaintext =
   process.env.PRIVACY_BACKFILL_MINIMIZE_PLAINTEXT === 'true';
