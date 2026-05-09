@@ -113,6 +113,9 @@ DATABASE_APPLICATION_NAME="vervet-backend"
 - `POST /v1/integrations/circle/contracts/executions`
 - `GET /v1/integrations/circle/analytics`
 - `POST /v1/integrations/x402/payments/verify`
+- `POST /v1/integrations/x402/agent-payments/verify`
+- `POST /v1/integrations/x402/payments/facilitator-verify`
+- `POST /v1/integrations/x402/payments/facilitator-settle`
 
 ## Admin Bootstrap Auth
 
@@ -371,6 +374,7 @@ x402 payment-recipient verification is available at:
 
 ```http
 POST /v1/integrations/x402/payments/verify
+POST /v1/integrations/x402/agent-payments/verify
 Authorization: Bearer <secret>
 Idempotency-Key: <client-generated-id>
 ```
@@ -381,6 +385,25 @@ settles the payment payload. It understands CAIP-2 networks such as
 `eip155:8453` for Base and maps them to Vervet chain slugs before running the
 same `/v1/resolution/verify` engine. This route does not settle x402 payments or
 act as a facilitator.
+
+The `agent-payments/verify` alias is the agent-facing route for AI agents that
+need to check an x402 `payTo` wallet before signing or submitting payment.
+
+Facilitator-gated x402 verification and settlement are available at:
+
+```http
+POST /v1/integrations/x402/payments/facilitator-verify
+POST /v1/integrations/x402/payments/facilitator-settle
+Authorization: Bearer <secret>
+Idempotency-Key: <client-generated-id>
+```
+
+These routes first verify `paymentRequirements.payTo` through Vervet. If that
+check fails, the configured facilitator is not called. If it passes, the backend
+forwards `{ x402Version, paymentPayload, paymentRequirements }` to the
+configured facilitator `/verify` or `/settle` endpoint. Configure
+`X402_FACILITATOR_URL` before using these routes. Optional facilitator bearer
+auth can be provided with `X402_FACILITATOR_API_KEY`.
 
 Partner-facing x402 integration instructions live in
 [docs/x402-integration-guide.md](docs/x402-integration-guide.md).

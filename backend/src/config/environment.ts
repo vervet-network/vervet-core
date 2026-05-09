@@ -37,6 +37,9 @@ export interface EnvironmentVariables {
   RESOLUTION_LOOKUP_ENUMERATION_WINDOW_MS: number;
   RESOLUTION_LOOKUP_ENUMERATION_MAX_IDENTIFIERS: number;
   RESOLUTION_BATCH_MAX_ROWS: number;
+  X402_FACILITATOR_URL: string | null;
+  X402_FACILITATOR_API_KEY: string | null;
+  X402_FACILITATOR_REQUEST_TIMEOUT_MS: number;
   AUDIT_EXPORT_RETENTION_MS: number;
   DATA_ENCRYPTION_MASTER_SECRET: string;
   BLIND_INDEX_MASTER_SECRET: string;
@@ -197,6 +200,19 @@ export function validateEnvironment(
       250,
       'RESOLUTION_BATCH_MAX_ROWS',
     ),
+    X402_FACILITATOR_URL: parseOptionalString(
+      config.X402_FACILITATOR_URL,
+      'X402_FACILITATOR_URL',
+    ),
+    X402_FACILITATOR_API_KEY: parseOptionalString(
+      config.X402_FACILITATOR_API_KEY,
+      'X402_FACILITATOR_API_KEY',
+    ),
+    X402_FACILITATOR_REQUEST_TIMEOUT_MS: parsePositiveInteger(
+      config.X402_FACILITATOR_REQUEST_TIMEOUT_MS,
+      10_000,
+      'X402_FACILITATOR_REQUEST_TIMEOUT_MS',
+    ),
     AUDIT_EXPORT_RETENTION_MS: parsePositiveInteger(
       config.AUDIT_EXPORT_RETENTION_MS,
       604_800_000,
@@ -260,6 +276,20 @@ function parseRequiredString(value: unknown, key: string): string {
   }
 
   return value.trim();
+}
+
+function parseOptionalString(value: unknown, key: string): string | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+
+  if (typeof value !== 'string') {
+    throw new Error(`${key} must be a string.`);
+  }
+
+  const trimmedValue = value.trim();
+
+  return trimmedValue.length > 0 ? trimmedValue : null;
 }
 
 function parseBoolean(

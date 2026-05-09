@@ -14,6 +14,12 @@ import {
   TokenStandard,
 } from '@prisma/client';
 import { randomBytes } from 'node:crypto';
+import {
+  createServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from 'node:http';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
@@ -33,14 +39,24 @@ const webhookSigningMasterSecret = 'x402-integration-webhook-secret';
 describe('x402 integration adapter (e2e)', () => {
   let app: INestApplication<App>;
   let prismaClient: PrismaClient;
+  let facilitatorServer: Server;
+  let facilitatorBaseUrl: string;
   const createdPartnerIds = new Set<string>();
+  const facilitatorRequests: Array<{
+    url: string | undefined;
+    body: Record<string, unknown>;
+  }> = [];
 
   beforeAll(async () => {
+    facilitatorServer = createMockFacilitatorServer(facilitatorRequests);
+    facilitatorBaseUrl = await listenOnRandomPort(facilitatorServer);
+
     process.env.DATABASE_URL = databaseUrl;
     process.env.ADMIN_API_TOKEN = adminApiToken;
     process.env.WEBHOOK_SIGNING_MASTER_SECRET = webhookSigningMasterSecret;
     process.env.BLIND_INDEX_MASTER_SECRET = webhookSigningMasterSecret;
     process.env.WEBHOOK_DELIVERY_PROCESSOR_ENABLED = 'false';
+    process.env.X402_FACILITATOR_URL = facilitatorBaseUrl;
 
     prismaClient = new PrismaClient({
       adapter: new PrismaPg({
@@ -75,6 +91,10 @@ describe('x402 integration adapter (e2e)', () => {
 
     if (prismaClient) {
       await prismaClient.$disconnect();
+    }
+
+    if (facilitatorServer) {
+      await closeServer(facilitatorServer);
     }
   });
 
@@ -185,6 +205,342 @@ describe('x402 integration adapter (e2e)', () => {
       resource: 'https://merchant.example/api/premium',
     });
     expect(payload.x402.nextAction).toBe('verify_or_settle_payment_payload');
+  });
+
+  it('exposes an agent-facing x402 wallet verification route before payment signing', async () => {
+    const requester = await createRequesterPartner();
+    const baseUsdcNetwork = await ensureUsdcCorridor({
+      chainSlug: 'base',
+      chainDisplayName: 'Base',
+      contractAddress: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+    });
+    const destinationAddress = '0x1010101010101010101010101010101010101010';
+    const recipientIdentifier = `x402-agent-${createUniqueSuffix()}@merchant`;
+
+    await createAttestedDestination({
+      assetNetworkId: baseUsdcNetwork.id,
+      address: destinationAddress,
+      recipientIdentifier,
+    });
+
+    const response = await request(app.getHttpServer())
+      .post('/v1/integrations/x402/agent-payments/verify')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .set('Idempotency-Key', `x402-agent-${createUniqueSuffix()}`)
+      .send({
+        recipientIdentifier,
+        asset: 'USDC',
+        paymentRequirements: {
+          scheme: 'exact',
+          network: 'eip155:8453',
+          amount: '500000',
+          asset: 'USDC',
+          payTo: destinationAddress,
+          maxTimeoutSeconds: 60,
+          extra: null,
+        },
+      })
+      .expect(201);
+
+    const payload = readApiObject<{
+      readyToAcceptPayment: boolean;
+      recommendation: string;
+      chain: string;
+      x402: {
+        nextAction: string;
+      };
+      verification: {
+        verified: boolean;
+        match: boolean;
+      };
+    }>(response.body as unknown);
+
+    expect(payload).toEqual(
+      expect.objectContaining({
+        readyToAcceptPayment: true,
+        recommendation: 'accept_x402_payment',
+        chain: 'base',
+      }),
+    );
+    expect(payload.verification).toEqual(
+      expect.objectContaining({
+        verified: true,
+        match: true,
+      }),
+    );
+    expect(payload.x402.nextAction).toBe('verify_or_settle_payment_payload');
+  });
+
+  it('verifies an x402 payment payload with the configured facilitator after Vervet payTo verification', async () => {
+    facilitatorRequests.length = 0;
+    const requester = await createRequesterPartner();
+    const baseUsdcNetwork = await ensureUsdcCorridor({
+      chainSlug: 'base',
+      chainDisplayName: 'Base',
+      contractAddress: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+    });
+    const destinationAddress = '0x1212121212121212121212121212121212121212';
+    const recipientIdentifier = `x402-facilitator-${createUniqueSuffix()}@merchant`;
+    const paymentRequirements = {
+      scheme: 'exact',
+      network: 'eip155:8453',
+      amount: '1000000',
+      asset: 'USDC',
+      payTo: destinationAddress,
+      maxTimeoutSeconds: 60,
+      extra: null,
+    };
+
+    await createAttestedDestination({
+      assetNetworkId: baseUsdcNetwork.id,
+      address: destinationAddress,
+      recipientIdentifier,
+    });
+
+    const response = await request(app.getHttpServer())
+      .post('/v1/integrations/x402/payments/facilitator-verify')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .set('Idempotency-Key', `x402-facilitator-${createUniqueSuffix()}`)
+      .send({
+        recipientIdentifier,
+        x402Version: 2,
+        paymentRequirements,
+        paymentPayload: {
+          x402Version: 2,
+          accepted: paymentRequirements,
+          payload: {
+            authorization: '0xpaymentauthorization',
+          },
+        },
+      })
+      .expect(201);
+
+    const payload = readApiObject<{
+      action: string;
+      readyToAcceptPayment: boolean;
+      readyToFulfillResource: boolean;
+      recommendation: string;
+      recipientVerification: {
+        readyToAcceptPayment: boolean;
+        verification: {
+          verified: boolean;
+          match: boolean;
+        };
+      };
+      facilitator: {
+        endpoint: string;
+        called: boolean;
+        statusCode: number;
+        response: {
+          isValid: boolean;
+          payer: string;
+        };
+      };
+    }>(response.body as unknown);
+
+    expect(payload).toEqual(
+      expect.objectContaining({
+        action: 'FACILITATOR_VERIFY',
+        readyToAcceptPayment: true,
+        readyToFulfillResource: true,
+        recommendation: 'perform_paid_work_then_settle',
+      }),
+    );
+    expect(payload.recipientVerification.readyToAcceptPayment).toBe(true);
+    expect(payload.recipientVerification.verification).toEqual(
+      expect.objectContaining({
+        verified: true,
+        match: true,
+      }),
+    );
+    expect(payload.facilitator).toEqual(
+      expect.objectContaining({
+        endpoint: '/verify',
+        called: true,
+        statusCode: 200,
+      }),
+    );
+    expect(payload.facilitator.response).toEqual(
+      expect.objectContaining({
+        isValid: true,
+        payer: '0xfacilitatorpayer',
+      }),
+    );
+    expect(facilitatorRequests).toHaveLength(1);
+    expect(facilitatorRequests[0]).toEqual(
+      expect.objectContaining({
+        url: '/verify',
+      }),
+    );
+  });
+
+  it('settles an x402 payment with the facilitator and returns a PAYMENT-RESPONSE header payload', async () => {
+    facilitatorRequests.length = 0;
+    const requester = await createRequesterPartner();
+    const baseUsdcNetwork = await ensureUsdcCorridor({
+      chainSlug: 'base',
+      chainDisplayName: 'Base',
+      contractAddress: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+    });
+    const destinationAddress = '0x3434343434343434343434343434343434343434';
+    const recipientIdentifier = `x402-settle-${createUniqueSuffix()}@merchant`;
+    const paymentRequirements = {
+      scheme: 'exact',
+      network: 'eip155:8453',
+      amount: '2000000',
+      asset: 'USDC',
+      payTo: destinationAddress,
+      maxTimeoutSeconds: 60,
+      extra: null,
+    };
+
+    await createAttestedDestination({
+      assetNetworkId: baseUsdcNetwork.id,
+      address: destinationAddress,
+      recipientIdentifier,
+    });
+
+    const response = await request(app.getHttpServer())
+      .post('/v1/integrations/x402/payments/facilitator-settle')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .set('Idempotency-Key', `x402-settle-${createUniqueSuffix()}`)
+      .send({
+        recipientIdentifier,
+        x402Version: 2,
+        paymentRequirements,
+        paymentPayload: {
+          x402Version: 2,
+          accepted: paymentRequirements,
+          payload: {
+            authorization: '0xpaymentauthorization',
+          },
+        },
+      })
+      .expect(201);
+
+    const payload = readApiObject<{
+      action: string;
+      readyToAcceptPayment: boolean;
+      readyToFulfillResource: boolean;
+      recommendation: string;
+      facilitator: {
+        endpoint: string;
+        called: boolean;
+        response: {
+          success: boolean;
+          transaction: string;
+          network: string;
+          amount: string;
+        };
+        paymentResponseHeader: string;
+      };
+    }>(response.body as unknown);
+
+    expect(payload).toEqual(
+      expect.objectContaining({
+        action: 'FACILITATOR_SETTLE',
+        readyToAcceptPayment: true,
+        readyToFulfillResource: true,
+        recommendation: 'fulfill_resource',
+      }),
+    );
+    expect(payload.facilitator).toEqual(
+      expect.objectContaining({
+        endpoint: '/settle',
+        called: true,
+      }),
+    );
+    expect(payload.facilitator.response).toEqual(
+      expect.objectContaining({
+        success: true,
+        transaction: '0xsettled',
+        network: 'eip155:8453',
+        amount: '2000000',
+      }),
+    );
+    expect(
+      JSON.parse(
+        Buffer.from(
+          payload.facilitator.paymentResponseHeader,
+          'base64',
+        ).toString('utf8'),
+      ),
+    ).toEqual(payload.facilitator.response);
+    expect(facilitatorRequests).toHaveLength(1);
+    expect(facilitatorRequests[0]?.url).toBe('/settle');
+  });
+
+  it('does not call the facilitator when Vervet payTo verification fails', async () => {
+    facilitatorRequests.length = 0;
+    const requester = await createRequesterPartner();
+    const baseUsdcNetwork = await ensureUsdcCorridor({
+      chainSlug: 'base',
+      chainDisplayName: 'Base',
+      contractAddress: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+    });
+    const destinationAddress = '0x5656565656565656565656565656565656565656';
+    const submittedPayTo = '0x7878787878787878787878787878787878787878';
+    const recipientIdentifier = `x402-skip-${createUniqueSuffix()}@merchant`;
+    const paymentRequirements = {
+      scheme: 'exact',
+      network: 'eip155:8453',
+      amount: '3000000',
+      asset: 'USDC',
+      payTo: submittedPayTo,
+      maxTimeoutSeconds: 60,
+      extra: null,
+    };
+
+    await createAttestedDestination({
+      assetNetworkId: baseUsdcNetwork.id,
+      address: destinationAddress,
+      recipientIdentifier,
+    });
+
+    const response = await request(app.getHttpServer())
+      .post('/v1/integrations/x402/payments/facilitator-verify')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .set('Idempotency-Key', `x402-skip-${createUniqueSuffix()}`)
+      .send({
+        recipientIdentifier,
+        x402Version: 2,
+        paymentRequirements,
+        paymentPayload: {
+          x402Version: 2,
+          accepted: paymentRequirements,
+          payload: {
+            authorization: '0xpaymentauthorization',
+          },
+        },
+      })
+      .expect(201);
+
+    const payload = readApiObject<{
+      readyToAcceptPayment: boolean;
+      recommendation: string;
+      facilitator: {
+        called: boolean;
+        response: null;
+      };
+      recipientVerification: {
+        verification: {
+          flags: string[];
+        };
+      };
+    }>(response.body as unknown);
+
+    expect(payload.readyToAcceptPayment).toBe(false);
+    expect(payload.recommendation).toBe('do_not_send');
+    expect(payload.facilitator).toEqual(
+      expect.objectContaining({
+        called: false,
+        response: null,
+      }),
+    );
+    expect(payload.recipientVerification.verification.flags).toContain(
+      'ADDRESS_MISMATCH',
+    );
+    expect(facilitatorRequests).toHaveLength(0);
   });
 
   it('rejects an x402 payment requirement when payTo does not match the recipient', async () => {
@@ -442,4 +798,108 @@ function readApiObject<T>(value: unknown) {
   const envelope = value as ApiEnvelope<T>;
 
   return envelope.data;
+}
+
+function createMockFacilitatorServer(
+  requests: Array<{ url: string | undefined; body: Record<string, unknown> }>,
+) {
+  return createServer(
+    (requestMessage: IncomingMessage, response: ServerResponse) => {
+      void (async () => {
+        const body = await readRequestBody(requestMessage);
+        requests.push({
+          url: requestMessage.url,
+          body,
+        });
+
+        const paymentRequirements = body.paymentRequirements as
+          | Record<string, unknown>
+          | undefined;
+
+        response.setHeader('Content-Type', 'application/json');
+
+        if (requestMessage.url === '/verify') {
+          response.end(
+            JSON.stringify({
+              isValid: true,
+              payer: '0xfacilitatorpayer',
+            }),
+          );
+          return;
+        }
+
+        if (requestMessage.url === '/settle') {
+          response.end(
+            JSON.stringify({
+              success: true,
+              transaction: '0xsettled',
+              network: paymentRequirements?.network ?? 'eip155:8453',
+              amount:
+                paymentRequirements?.amount ??
+                paymentRequirements?.maxAmountRequired ??
+                '0',
+              payer: '0xfacilitatorpayer',
+            }),
+          );
+          return;
+        }
+
+        response.statusCode = 404;
+        response.end(JSON.stringify({ error: 'not_found' }));
+      })().catch(() => {
+        response.statusCode = 500;
+        response.end(JSON.stringify({ error: 'mock_facilitator_error' }));
+      });
+    },
+  );
+}
+
+function readRequestBody(
+  requestMessage: IncomingMessage,
+): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+
+    requestMessage.on('data', (chunk: Buffer) => chunks.push(chunk));
+    requestMessage.on('error', reject);
+    requestMessage.on('end', () => {
+      const rawBody = Buffer.concat(chunks).toString('utf8');
+
+      if (rawBody.trim().length === 0) {
+        resolve({});
+        return;
+      }
+
+      resolve(JSON.parse(rawBody) as Record<string, unknown>);
+    });
+  });
+}
+
+function listenOnRandomPort(server: Server): Promise<string> {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+
+      if (!address || typeof address === 'string') {
+        reject(new Error('Unable to read mock facilitator address.'));
+        return;
+      }
+
+      resolve(`http://127.0.0.1:${address.port}`);
+    });
+  });
+}
+
+function closeServer(server: Server): Promise<void> {
+  return new Promise((resolve, reject) => {
+    server.close((error?: Error) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+
+      resolve();
+    });
+  });
 }

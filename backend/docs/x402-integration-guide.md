@@ -4,6 +4,40 @@ Vervet's x402 adapter verifies the payment recipient before an x402 resource
 server accepts or settles a payment. It does not replace the x402 facilitator,
 verify signatures, sponsor gas, or submit settlement transactions.
 
+## Agent Payment Verification
+
+```http
+POST /v1/integrations/x402/agent-payments/verify
+Authorization: Bearer <secret>
+Idempotency-Key: <client-generated-id>
+```
+
+This is the agent-facing route for AI agents that receive an x402 payment
+requirement and need to check the target wallet before signing or submitting
+payment. The agent sends the intended `recipientIdentifier` plus the x402
+requirement. Vervet verifies that `payTo` belongs to that recipient on the
+declared network and asset.
+
+```json
+{
+  "recipientIdentifier": "merchant@example",
+  "asset": "USDC",
+  "paymentRequirements": {
+    "scheme": "exact",
+    "network": "eip155:8453",
+    "amount": "500000",
+    "asset": "USDC",
+    "payTo": "0x7777777777777777777777777777777777777777",
+    "maxTimeoutSeconds": 60,
+    "extra": null
+  }
+}
+```
+
+Agents should proceed only when `readyToAcceptPayment: true` and
+`recommendation: "accept_x402_payment"` are returned. A mismatch means the agent
+should refuse payment or request a fresh payment requirement.
+
 ## Payment Recipient Verification
 
 ```http
@@ -35,6 +69,9 @@ recipient, chain, and asset.
 Successful verification returns `readyToAcceptPayment: true` and
 `recommendation: "accept_x402_payment"`. Failed verification returns the same
 risk signals and recommendation model as Vervet's generic transfer verification.
+`/agent-payments/verify` and `/payments/verify` use the same verification logic;
+the agent route exists so agent integrations can target an explicit pre-payment
+wallet-check endpoint.
 
 ## Supported Network Mapping
 
@@ -71,3 +108,75 @@ Vervet should be called before payment acceptance:
 4. If Vervet returns false, refresh or reject the payment requirement.
 
 x402 facilitator `/verify` and `/settle` calls remain outside Vervet.
+
+## Facilitator Verification And Settlement
+
+Configure the facilitator before using these routes:
+
+```bash
+X402_FACILITATOR_URL="https://<facilitator-host>"
+X402_FACILITATOR_API_KEY="<optional-api-key>"
+X402_FACILITATOR_REQUEST_TIMEOUT_MS=10000
+```
+
+Facilitator verification:
+
+```http
+POST /v1/integrations/x402/payments/facilitator-verify
+Authorization: Bearer <secret>
+Idempotency-Key: <client-generated-id>
+```
+
+Facilitator settlement:
+
+```http
+POST /v1/integrations/x402/payments/facilitator-settle
+Authorization: Bearer <secret>
+Idempotency-Key: <client-generated-id>
+```
+
+Both routes accept the x402 facilitator request shape plus the intended Vervet
+recipient:
+
+```json
+{
+  "recipientIdentifier": "merchant@example",
+  "x402Version": 2,
+  "paymentRequirements": {
+    "scheme": "exact",
+    "network": "eip155:8453",
+    "amount": "1000000",
+    "asset": "USDC",
+    "payTo": "0x7777777777777777777777777777777777777777",
+    "maxTimeoutSeconds": 60,
+    "extra": null
+  },
+  "paymentPayload": {
+    "x402Version": 2,
+    "accepted": {
+      "scheme": "exact",
+      "network": "eip155:8453",
+      "amount": "1000000",
+      "asset": "USDC",
+      "payTo": "0x7777777777777777777777777777777777777777",
+      "maxTimeoutSeconds": 60,
+      "extra": null
+    },
+    "payload": {
+      "authorization": "<x402-payment-authorization>"
+    }
+  }
+}
+```
+
+Execution order is intentionally strict:
+
+1. Vervet verifies `paymentRequirements.payTo` against the intended recipient,
+   network, and asset.
+2. If Vervet returns `readyToAcceptPayment: false`, the facilitator is not
+   called.
+3. If Vervet passes, `/facilitator-verify` forwards the x402 payload to
+   facilitator `/verify`.
+4. If Vervet passes, `/facilitator-settle` forwards the x402 payload to
+   facilitator `/settle` and returns a base64 `paymentResponseHeader` value that
+   can be used as an x402 payment response header.

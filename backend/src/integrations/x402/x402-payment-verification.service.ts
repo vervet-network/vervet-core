@@ -71,11 +71,13 @@ export class X402PaymentVerificationService {
     const chain = this.resolveChain(dto.chain, network);
     const amount =
       dto.amount?.trim() ||
+      this.extractString(paymentRequirements.amount) ||
       this.extractString(paymentRequirements.maxAmountRequired) ||
       null;
     const resource =
       dto.resource?.trim() ||
       this.extractString(paymentRequirements.resource) ||
+      this.extractNestedString(paymentPayload.resource, 'url') ||
       null;
     const verification = await this.resolutionService.verify(
       {
@@ -266,5 +268,13 @@ export class X402PaymentVerificationService {
     const trimmedValue = value.trim();
 
     return trimmedValue.length > 0 ? trimmedValue : null;
+  }
+
+  private extractNestedString(value: unknown, key: string) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return null;
+    }
+
+    return this.extractString((value as Record<string, unknown>)[key]);
   }
 }
