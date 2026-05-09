@@ -42,6 +42,14 @@ describe('NormalizationService', () => {
     expect(service.normalizeChain('Polygon PoS')).toBe('polygon');
     expect(service.normalizeChain('Avalanche C-Chain')).toBe('avalanche');
     expect(service.normalizeChain('World Chain')).toBe('world-chain');
+    expect(service.normalizeChain('Arc')).toBe('arc-testnet');
+    expect(service.normalizeChain('Base Sepolia')).toBe('base-sepolia');
+    expect(service.normalizeChain('Ethereum Sepolia')).toBe('ethereum-sepolia');
+  });
+
+  it('normalizes tron aliases to the canonical slug', () => {
+    expect(service.normalizeChain('Tron Mainnet')).toBe('tron');
+    expect(service.normalizeChain('TRC20')).toBe('tron');
   });
 
   it('normalizes non-EVM chain aliases to canonical slugs', () => {
@@ -61,6 +69,9 @@ describe('NormalizationService', () => {
     expect(service.detectChainFamily('avalanche')).toBe(ChainFamily.EVM);
     expect(service.detectChainFamily('unichain')).toBe(ChainFamily.EVM);
     expect(service.detectChainFamily('world-chain')).toBe(ChainFamily.EVM);
+    expect(service.detectChainFamily('arc')).toBe(ChainFamily.EVM);
+    expect(service.detectChainFamily('base-sepolia')).toBe(ChainFamily.EVM);
+    expect(service.detectChainFamily('ethereum-sepolia')).toBe(ChainFamily.EVM);
   });
 
   it('keeps non-EVM networks in the generic chain family', () => {

@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import type { AuthenticatedPartner } from '../../auth/authenticated-partner.interface';
 import { CircleIntegrationService } from './circle-integration.service';
+import { CircleIntegrationEventsService } from './circle-integration-events.service';
 import { resolveCircleAppKitChain } from './circle-app-kit-chains';
 import {
   CircleBridgeKitTransferDto,
@@ -65,6 +66,7 @@ export interface CircleBridgeKitTransferResponse {
 export class CircleBridgeKitService {
   constructor(
     private readonly circleIntegrationService: CircleIntegrationService,
+    private readonly circleIntegrationEventsService: CircleIntegrationEventsService,
   ) {}
 
   async prepareBridgeKitTransfer(
@@ -84,6 +86,9 @@ export class CircleBridgeKitService {
           amount,
         },
         context,
+        {
+          recordEvent: false,
+        },
       );
     const sourceCircleChain = this.requireCircleAppKitChain(
       preSendVerification.sourceChain,
@@ -107,8 +112,7 @@ export class CircleBridgeKitService {
       plan,
       readyToInitiate: preSendVerification.readyToInitiate,
     });
-
-    return {
+    const response: CircleBridgeKitTransferResponse = {
       integration: 'CIRCLE',
       product: 'BRIDGE_KIT',
       transferType: 'CROSS_CHAIN_USDC',
@@ -123,6 +127,30 @@ export class CircleBridgeKitService {
         operation,
       },
     };
+
+    await this.circleIntegrationEventsService.recordEvent({
+      partnerId: context.authenticatedPartner.partnerId,
+      product: 'BRIDGE_KIT',
+      eventType: 'BRIDGE_KIT_TRANSFER',
+      mode,
+      sourceChain: response.sourceChain,
+      destinationChain: response.destinationChain,
+      assetSymbol: response.asset,
+      amount,
+      clientReference: dto.clientReference?.trim() || null,
+      idempotencyKey: context.idempotencyKey,
+      readyToInitiate: response.readyToInitiate,
+      verified: preSendVerification.verification.verified,
+      match: preSendVerification.verification.match,
+      riskLevel: preSendVerification.verification.riskLevel,
+      recommendation: response.recommendation,
+      metadata: {
+        operationStatus: operation.status,
+        method: plan.method,
+      },
+    });
+
+    return response;
   }
 
   private buildBridgeKitPlan(params: {

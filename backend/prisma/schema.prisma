@@ -280,6 +280,7 @@ model Partner {
   auditLogs                     AuditLog[]                         @relation("AuditActorPartner")
   scopedAuditLogs               AuditLog[]                         @relation("AuditSubjectPartner")
   auditExportJobs               AuditExportJob[]
+  circleIntegrationEvents       CircleIntegrationEvent[]           @relation("CircleIntegrationEventPartner")
 }
 
 model PartnerApiCredential {
@@ -696,6 +697,33 @@ model ResolutionRequest {
   @@index([requesterPartnerId, recipientIdentifierNormalized, requestedAt])
   @@index([requesterPartnerId, recipientIdentifierNormalizedBlindIndex, requestedAt], map: "ResolutionRequest_partner_recipient_blind_requested_idx")
   @@index([requesterPartnerId, platformInput, requestedAt])
+}
+
+model CircleIntegrationEvent {
+  id                String     @id @default(cuid())
+  partnerId         String?
+  product           String
+  eventType         String
+  mode              String?
+  sourceChain       String
+  destinationChain  String
+  assetSymbol       String
+  amount            String?
+  clientReference   String?
+  idempotencyKey    String?
+  readyToInitiate   Boolean    @default(false)
+  verified          Boolean    @default(false)
+  match             Boolean?
+  riskLevel         RiskLevel?
+  recommendation    String?
+  metadata          Json?
+  createdAt         DateTime   @default(now())
+  partner           Partner?   @relation("CircleIntegrationEventPartner", fields: [partnerId], references: [id], onDelete: SetNull)
+
+  @@index([partnerId, createdAt])
+  @@index([partnerId, product, createdAt])
+  @@index([partnerId, sourceChain, destinationChain, createdAt])
+  @@index([assetSymbol, createdAt])
 }
 
 model ResolutionBatchRun {

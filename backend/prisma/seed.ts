@@ -645,6 +645,20 @@ async function ensureChains() {
     },
   });
 
+  const ethereumSepolia = await prisma.chain.upsert({
+    where: { slug: 'ethereum-sepolia' },
+    update: {
+      displayName: 'Ethereum Sepolia',
+      family: ChainFamily.EVM,
+      isActive: true,
+    },
+    create: {
+      slug: 'ethereum-sepolia',
+      displayName: 'Ethereum Sepolia',
+      family: ChainFamily.EVM,
+    },
+  });
+
   const tron = await prisma.chain.upsert({
     where: { slug: 'tron' },
     update: {
@@ -683,6 +697,20 @@ async function ensureChains() {
     create: {
       slug: 'base',
       displayName: 'Base',
+      family: ChainFamily.EVM,
+    },
+  });
+
+  const baseSepolia = await prisma.chain.upsert({
+    where: { slug: 'base-sepolia' },
+    update: {
+      displayName: 'Base Sepolia',
+      family: ChainFamily.EVM,
+      isActive: true,
+    },
+    create: {
+      slug: 'base-sepolia',
+      displayName: 'Base Sepolia',
       family: ChainFamily.EVM,
     },
   });
@@ -785,6 +813,20 @@ async function ensureChains() {
     },
   });
 
+  const arcTestnet = await prisma.chain.upsert({
+    where: { slug: 'arc-testnet' },
+    update: {
+      displayName: 'Arc Testnet',
+      family: ChainFamily.EVM,
+      isActive: true,
+    },
+    create: {
+      slug: 'arc-testnet',
+      displayName: 'Arc Testnet',
+      family: ChainFamily.EVM,
+    },
+  });
+
   const ton = await prisma.chain.upsert({
     where: { slug: 'ton' },
     update: {
@@ -857,9 +899,11 @@ async function ensureChains() {
 
   return {
     ethereum,
+    ethereumSepolia,
     tron,
     solana,
     base,
+    baseSepolia,
     bnbSmartChain,
     arbitrum,
     optimism,
@@ -867,6 +911,7 @@ async function ensureChains() {
     avalanche,
     unichain,
     worldChain,
+    arcTestnet,
     ton,
     algorand,
     sui,
@@ -1215,6 +1260,15 @@ async function ensureAssetNetworks(
     },
   });
 
+  const ethereumSepoliaUsdc = await upsertAssetNetwork({
+    assetId: assets.usdc.id,
+    chainId: chains.ethereumSepolia.id,
+    standard: TokenStandard.ERC20,
+    contractAddressRaw: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238',
+    contractAddressNormalized: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238',
+    decimals: 6,
+  });
+
   const tronUsdc = await prisma.assetNetwork.upsert({
     where: {
       assetId_chainId_contractAddressNormalized: {
@@ -1288,6 +1342,15 @@ async function ensureAssetNetworks(
       decimals: 6,
       memoPolicy: MemoPolicy.NONE,
     },
+  });
+
+  const baseSepoliaUsdc = await upsertAssetNetwork({
+    assetId: assets.usdc.id,
+    chainId: chains.baseSepolia.id,
+    standard: TokenStandard.ERC20,
+    contractAddressRaw: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+    contractAddressNormalized: '0x036cbd53842c5426634e7929541ec2318f3dcf7e',
+    decimals: 6,
   });
 
   const bnbSmartChainUsdc = await prisma.assetNetwork.upsert({
@@ -1465,6 +1528,15 @@ async function ensureAssetNetworks(
     },
   });
 
+  const arcTestnetUsdc = await upsertAssetNetwork({
+    assetId: assets.usdc.id,
+    chainId: chains.arcTestnet.id,
+    standard: TokenStandard.ERC20,
+    contractAddressRaw: '0x3600000000000000000000000000000000000000',
+    contractAddressNormalized: '0x3600000000000000000000000000000000000000',
+    decimals: 6,
+  });
+
   const algorandUsdc = await upsertAssetNetwork({
     assetId: assets.usdc.id,
     chainId: chains.algorand.id,
@@ -1518,6 +1590,15 @@ async function ensureAssetNetworks(
     standard: TokenStandard.ERC20,
     contractAddressRaw: '0xc2132D05D31c914a87C6611C10748AEb04B58e8F',
     contractAddressNormalized: '0xc2132d05d31c914a87c6611c10748aeb04b58e8f',
+    decimals: 6,
+  });
+
+  const tronUsdt = await upsertAssetNetwork({
+    assetId: assets.usdt.id,
+    chainId: chains.tron.id,
+    standard: TokenStandard.TRC20,
+    contractAddressRaw: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+    contractAddressNormalized: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
     decimals: 6,
   });
 
@@ -1599,6 +1680,15 @@ async function ensureAssetNetworks(
     },
   });
 
+  const arcTestnetEurc = await upsertAssetNetwork({
+    assetId: assets.eurc.id,
+    chainId: chains.arcTestnet.id,
+    standard: TokenStandard.ERC20,
+    contractAddressRaw: '0x89B50855Aa3bE2F677cD6303Cec089B5F319D72a',
+    contractAddressNormalized: '0x89b50855aa3be2f677cd6303cec089b5f319d72a',
+    decimals: 6,
+  });
+
   const solanaEurc = await prisma.assetNetwork.upsert({
     where: {
       assetId_chainId_contractAddressNormalized: {
@@ -1676,6 +1766,7 @@ async function ensureAssetNetworks(
 
   return {
     'ethereum:usdc': ethereumUsdc,
+    'ethereum-sepolia:usdc': ethereumSepoliaUsdc,
     'tron:usdc': tronUsdc,
     'ethereum:eth': ethereumEth,
     'base:eth': baseEth,
@@ -1688,6 +1779,7 @@ async function ensureAssetNetworks(
     'sui:sui': suiSui,
     'solana:usdc': solanaUsdc,
     'base:usdc': baseUsdc,
+    'base-sepolia:usdc': baseSepoliaUsdc,
     'bnb-smart-chain:usdc': bnbSmartChainUsdc,
     'arbitrum:usdc': arbitrumUsdc,
     'avalanche:usdc': avalancheUsdc,
@@ -1695,17 +1787,20 @@ async function ensureAssetNetworks(
     'polygon:usdc': polygonUsdc,
     'unichain:usdc': unichainUsdc,
     'world-chain:usdc': worldChainUsdc,
+    'arc-testnet:usdc': arcTestnetUsdc,
     'algorand:usdc': algorandUsdc,
     'hedera:usdc': hederaUsdc,
     'sui:usdc': suiUsdc,
     'ethereum:usdt': ethereumUsdt,
     'bnb-smart-chain:usdt': bnbSmartChainUsdt,
     'polygon:usdt': polygonUsdt,
+    'tron:usdt': tronUsdt,
     'solana:usdt': solanaUsdt,
     'ton:usdt': tonUsdt,
     'algorand:usdt': algorandUsdt,
     'ethereum:eurc': ethereumEurc,
     'base:eurc': baseEurc,
+    'arc-testnet:eurc': arcTestnetEurc,
     'solana:eurc': solanaEurc,
     'avalanche:eurc': avalancheEurc,
     'world-chain:eurc': worldChainEurc,

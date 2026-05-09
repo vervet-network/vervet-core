@@ -1,6 +1,10 @@
 import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 
-export const circleTransferProducts = ['CCTP', 'BRIDGE_KIT'] as const;
+export const circleTransferProducts = [
+  'CCTP',
+  'BRIDGE_KIT',
+  'GATEWAY',
+] as const;
 
 export type CircleTransferProduct = (typeof circleTransferProducts)[number];
 

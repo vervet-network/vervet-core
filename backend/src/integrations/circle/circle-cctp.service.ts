@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import type { AuthenticatedPartner } from '../../auth/authenticated-partner.interface';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CircleIntegrationService } from './circle-integration.service';
+import { CircleIntegrationEventsService } from './circle-integration-events.service';
 import {
   type CircleCctpDomain,
   resolveCircleCctpDomain,
@@ -78,6 +79,7 @@ export class CircleCctpService {
   constructor(
     private readonly prismaService: PrismaService,
     private readonly circleIntegrationService: CircleIntegrationService,
+    private readonly circleIntegrationEventsService: CircleIntegrationEventsService,
   ) {}
 
   async prepareCctpTransfer(
@@ -97,6 +99,9 @@ export class CircleCctpService {
           amount,
         },
         context,
+        {
+          recordEvent: false,
+        },
       );
     const sourceDomain = this.requireCctpDomain(
       preSendVerification.sourceChain,
@@ -119,7 +124,7 @@ export class CircleCctpService {
     const destinationCaller =
       dto.destinationCaller?.trim() ?? this.zeroBytes32();
 
-    return {
+    const response: CircleCctpTransferResponse = {
       integration: 'CIRCLE',
       product: 'CCTP',
       transferType: 'CROSS_CHAIN_USDC',
@@ -176,6 +181,32 @@ export class CircleCctpService {
         },
       },
     };
+
+    await this.circleIntegrationEventsService.recordEvent({
+      partnerId: context.authenticatedPartner.partnerId,
+      product: 'CCTP',
+      eventType: 'CCTP_TRANSFER',
+      mode: finality,
+      sourceChain: response.sourceChain,
+      destinationChain: response.destinationChain,
+      assetSymbol: response.asset,
+      amount,
+      clientReference: dto.clientReference?.trim() || null,
+      idempotencyKey: context.idempotencyKey,
+      readyToInitiate: response.readyToInitiate,
+      verified: preSendVerification.verification.verified,
+      match: preSendVerification.verification.match,
+      riskLevel: preSendVerification.verification.riskLevel,
+      recommendation: response.recommendation,
+      metadata: {
+        protocol: response.cctp.protocol,
+        sourceDomain: sourceDomain.domain,
+        destinationDomain: destinationDomain.domain,
+        minFinalityThreshold,
+      },
+    });
+
+    return response;
   }
 
   private requireCctpDomain(

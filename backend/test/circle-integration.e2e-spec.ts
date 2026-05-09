@@ -17,6 +17,7 @@ import { randomBytes } from 'node:crypto';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
+import { buildBlindIndex } from '../src/common/security/blind-index.util';
 import { generateApiCredential } from '../src/partners/api-credential.util';
 
 interface ApiEnvelope<T> {
@@ -38,6 +39,7 @@ describe('Circle integration adapter (e2e)', () => {
     process.env.DATABASE_URL = databaseUrl;
     process.env.ADMIN_API_TOKEN = adminApiToken;
     process.env.WEBHOOK_SIGNING_MASTER_SECRET = webhookSigningMasterSecret;
+    process.env.BLIND_INDEX_MASTER_SECRET = webhookSigningMasterSecret;
     process.env.WEBHOOK_DELIVERY_PROCESSOR_ENABLED = 'false';
 
     prismaClient = new PrismaClient({
@@ -58,6 +60,13 @@ describe('Circle integration adapter (e2e)', () => {
 
   afterAll(async () => {
     if (createdPartnerIds.size > 0) {
+      await prismaClient.circleIntegrationEvent.deleteMany({
+        where: {
+          partnerId: {
+            in: Array.from(createdPartnerIds),
+          },
+        },
+      });
       await prismaClient.partner.deleteMany({
         where: {
           id: {
@@ -352,6 +361,73 @@ describe('Circle integration adapter (e2e)', () => {
         contractAddress: '0x81D40F21F12A8F0E3252Bccb954D722d4c464B64',
       }),
     );
+
+    const analyticsResponse = await request(app.getHttpServer())
+      .get('/v1/integrations/circle/analytics?days=30')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .expect(200);
+
+    const analyticsPayload = readApiObject<{
+      funnel: {
+        totalEvents: number;
+        readyToInitiateEvents: number;
+        byProduct: Array<{
+          key: string;
+          count: number;
+        }>;
+        byEventType: Array<{
+          key: string;
+          count: number;
+        }>;
+        byCorridor: Array<{
+          sourceChain: string;
+          destinationChain: string;
+          asset: string;
+          count: number;
+          readyToInitiateCount: number;
+        }>;
+      };
+    }>(analyticsResponse.body as unknown);
+
+    expect(analyticsPayload.funnel.totalEvents).toBeGreaterThanOrEqual(3);
+    expect(
+      analyticsPayload.funnel.readyToInitiateEvents,
+    ).toBeGreaterThanOrEqual(3);
+    expect(analyticsPayload.funnel.byProduct).toContainEqual(
+      expect.objectContaining({
+        key: 'BRIDGE_KIT',
+      }),
+    );
+    expect(analyticsPayload.funnel.byProduct).toContainEqual(
+      expect.objectContaining({
+        key: 'CCTP',
+      }),
+    );
+    expect(analyticsPayload.funnel.byEventType).toContainEqual(
+      expect.objectContaining({
+        key: 'PRE_SEND_VERIFICATION',
+      }),
+    );
+    expect(analyticsPayload.funnel.byEventType).toContainEqual(
+      expect.objectContaining({
+        key: 'BRIDGE_KIT_TRANSFER',
+      }),
+    );
+    expect(analyticsPayload.funnel.byEventType).toContainEqual(
+      expect.objectContaining({
+        key: 'CCTP_TRANSFER',
+      }),
+    );
+
+    const corridorAnalytics = analyticsPayload.funnel.byCorridor.find(
+      (entry) =>
+        entry.sourceChain === 'ethereum' &&
+        entry.destinationChain === 'base' &&
+        entry.asset === 'USDC',
+    );
+
+    expect(corridorAnalytics?.count).toBeGreaterThanOrEqual(3);
+    expect(corridorAnalytics?.readyToInitiateCount).toBeGreaterThanOrEqual(3);
   });
 
   it('verifies EURC destinations through the generic Vervet verification flow', async () => {
@@ -394,6 +470,645 @@ describe('Circle integration adapter (e2e)', () => {
         recommendation: 'safe_to_send',
       }),
     );
+
+    const analyticsResponse = await request(app.getHttpServer())
+      .get('/v1/integrations/circle/analytics?days=30')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .expect(200);
+
+    const analyticsPayload = readApiObject<{
+      integration: string;
+      volume: {
+        total: number;
+        verified: number;
+      };
+      byAsset: Array<{
+        key: string;
+        count: number;
+      }>;
+      coverage: {
+        cctp: {
+          activeChainCount: number;
+          directedCorridorCount: number;
+        };
+        bridgeKit: {
+          activeChainCount: number;
+          directedCorridorCount: number;
+        };
+        eurc: {
+          activeChainCount: number;
+          transferWrapperStatus: string;
+        };
+      };
+    }>(analyticsResponse.body as unknown);
+
+    expect(analyticsPayload.integration).toBe('CIRCLE');
+    expect(analyticsPayload.volume.total).toBeGreaterThanOrEqual(1);
+    expect(analyticsPayload.volume.verified).toBeGreaterThanOrEqual(1);
+    const eurcAnalytics = analyticsPayload.byAsset.find(
+      (entry) => entry.key === 'EURC',
+    );
+
+    expect(eurcAnalytics?.count).toBeGreaterThanOrEqual(1);
+    expect(analyticsPayload.coverage.cctp.activeChainCount).toBeGreaterThan(0);
+    expect(
+      analyticsPayload.coverage.cctp.directedCorridorCount,
+    ).toBeGreaterThan(0);
+    expect(
+      analyticsPayload.coverage.bridgeKit.activeChainCount,
+    ).toBeGreaterThan(0);
+    expect(analyticsPayload.coverage.eurc.activeChainCount).toBeGreaterThan(0);
+    expect(analyticsPayload.coverage.eurc.transferWrapperStatus).toBe(
+      'VERIFICATION_ONLY',
+    );
+  });
+
+  it('verifies Tron USDT destinations through the generic Vervet verification flow', async () => {
+    const requester = await createRequesterPartner();
+    const usdtNetwork = await ensureStablecoinCorridor({
+      chainSlug: 'tron',
+      chainDisplayName: 'Tron',
+      chainFamily: ChainFamily.TRON,
+      contractAddress: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+      tokenStandard: TokenStandard.TRC20,
+      assetCode: 'usdt',
+      assetSymbol: 'USDT',
+      assetDisplayName: 'Tether USD',
+    });
+    const destinationAddress = 'TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj';
+    const recipientIdentifier = `tron-usdt-${createUniqueSuffix()}@wallet`;
+
+    await createAttestedDestination({
+      assetNetworkId: usdtNetwork.id,
+      address: destinationAddress,
+      addressNormalized: destinationAddress,
+      recipientIdentifier,
+    });
+
+    const response = await request(app.getHttpServer())
+      .post('/v1/resolution/verify')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .send({
+        recipientIdentifier,
+        chain: 'TRC20',
+        asset: 'USDT',
+        address: destinationAddress,
+      })
+      .expect(201);
+
+    const payload = readApiObject<{
+      verified: boolean;
+      match: boolean;
+      recommendation: string;
+    }>(response.body as unknown);
+
+    expect(payload).toEqual(
+      expect.objectContaining({
+        verified: true,
+        match: true,
+        recommendation: 'safe_to_send',
+      }),
+    );
+  });
+
+  it('prepares Arc Testnet Circle plans through same-environment testnet corridors', async () => {
+    const requester = await createRequesterPartner();
+    const sourceNetwork = await ensureUsdcCorridor({
+      chainSlug: 'base-sepolia',
+      chainDisplayName: 'Base Sepolia',
+      contractAddress: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+    });
+    const destinationNetwork = await ensureUsdcCorridor({
+      chainSlug: 'arc-testnet',
+      chainDisplayName: 'Arc Testnet',
+      contractAddress: '0x3600000000000000000000000000000000000000',
+    });
+    const destinationAddress = '0x3333333333333333333333333333333333333333';
+    const recipientIdentifier = `arc-${createUniqueSuffix()}@wallet`;
+
+    await createAttestedDestination({
+      assetNetworkId: destinationNetwork.id,
+      address: destinationAddress,
+      recipientIdentifier,
+    });
+
+    const bridgeKitResponse = await request(app.getHttpServer())
+      .post('/v1/integrations/circle/bridge-kit/transfers')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .set('Idempotency-Key', `arc-bridge-kit-${createUniqueSuffix()}`)
+      .send({
+        sourceChain: sourceNetwork.chain.slug,
+        destinationChain: 'Arc',
+        asset: 'USDC',
+        recipientIdentifier,
+        destinationAddress,
+        amount: '10',
+        mode: 'PREPARE',
+      })
+      .expect(201);
+
+    const bridgeKitPayload = readApiObject<{
+      sourceChain: string;
+      destinationChain: string;
+      bridgeKit: {
+        plan: {
+          params: {
+            from: {
+              chain: string;
+            };
+            to: {
+              chain: string;
+            };
+          };
+        };
+      };
+    }>(bridgeKitResponse.body as unknown);
+
+    expect(bridgeKitPayload.sourceChain).toBe('base-sepolia');
+    expect(bridgeKitPayload.destinationChain).toBe('arc-testnet');
+    expect(bridgeKitPayload.bridgeKit.plan.params.from.chain).toBe(
+      'Base_Sepolia',
+    );
+    expect(bridgeKitPayload.bridgeKit.plan.params.to.chain).toBe('Arc_Testnet');
+
+    const cctpResponse = await request(app.getHttpServer())
+      .post('/v1/integrations/circle/cctp/transfers')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .set('Idempotency-Key', `arc-cctp-${createUniqueSuffix()}`)
+      .send({
+        sourceChain: sourceNetwork.chain.slug,
+        destinationChain: destinationNetwork.chain.slug,
+        asset: 'USDC',
+        recipientIdentifier,
+        destinationAddress,
+        amount: '10',
+        finality: 'FAST',
+      })
+      .expect(201);
+
+    const cctpPayload = readApiObject<{
+      sourceChain: string;
+      destinationChain: string;
+      cctp: {
+        sourceDomain: {
+          domain: number;
+          environment: string;
+        };
+        destinationDomain: {
+          domain: number;
+          environment: string;
+        };
+        sourceBurnToken: string;
+        sdkReadyPayload: {
+          tokenMessengerV2: {
+            contractAddress: string;
+            params: {
+              destinationDomain: number;
+            };
+          };
+          messageTransmitterV2: {
+            contractAddress: string;
+          };
+        };
+      };
+    }>(cctpResponse.body as unknown);
+
+    expect(cctpPayload.sourceChain).toBe('base-sepolia');
+    expect(cctpPayload.destinationChain).toBe('arc-testnet');
+    expect(cctpPayload.cctp.sourceDomain).toEqual(
+      expect.objectContaining({
+        domain: 6,
+        environment: 'TESTNET',
+      }),
+    );
+    expect(cctpPayload.cctp.destinationDomain).toEqual(
+      expect.objectContaining({
+        domain: 26,
+        environment: 'TESTNET',
+      }),
+    );
+    expect(cctpPayload.cctp.sourceBurnToken).toBe(
+      '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+    );
+    expect(
+      cctpPayload.cctp.sdkReadyPayload.tokenMessengerV2.contractAddress,
+    ).toBe('0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA');
+    expect(
+      cctpPayload.cctp.sdkReadyPayload.tokenMessengerV2.params
+        .destinationDomain,
+    ).toBe(26);
+    expect(
+      cctpPayload.cctp.sdkReadyPayload.messageTransmitterV2.contractAddress,
+    ).toBe('0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275');
+
+    const gatewayResponse = await request(app.getHttpServer())
+      .post('/v1/integrations/circle/gateway/transfers')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .set('Idempotency-Key', `arc-gateway-${createUniqueSuffix()}`)
+      .send({
+        sourceChain: sourceNetwork.chain.slug,
+        destinationChain: destinationNetwork.chain.slug,
+        asset: 'USDC',
+        recipientIdentifier,
+        destinationAddress,
+        depositorAddress: '0x5555555555555555555555555555555555555555',
+        amount: '10.25',
+      })
+      .expect(201);
+
+    const gatewayPayload = readApiObject<{
+      product: string;
+      transferType: string;
+      sourceChain: string;
+      destinationChain: string;
+      readyToInitiate: boolean;
+      gateway: {
+        environment: string;
+        sourceDomain: {
+          domain: number;
+        };
+        destinationDomain: {
+          domain: number;
+        };
+        verifiedRecipientAddress: string;
+        depositorAddress: string;
+        valueBaseUnits: string;
+        api: {
+          host: string;
+        };
+        contracts: {
+          sourceGatewayWallet: string;
+          destinationGatewayMinter: string;
+          sourceUsdc: string;
+          destinationUsdc: string;
+        };
+        apiReadyPayload: {
+          transfer: {
+            body: Array<{
+              burnIntent: {
+                spec: {
+                  sourceDomain: number;
+                  destinationDomain: number;
+                  destinationRecipient: string;
+                  value: string;
+                };
+              };
+            }>;
+          };
+        };
+      };
+    }>(gatewayResponse.body as unknown);
+
+    expect(gatewayPayload).toEqual(
+      expect.objectContaining({
+        product: 'GATEWAY',
+        transferType: 'UNIFIED_BALANCE_USDC',
+        sourceChain: 'base-sepolia',
+        destinationChain: 'arc-testnet',
+        readyToInitiate: true,
+      }),
+    );
+    expect(gatewayPayload.gateway.environment).toBe('TESTNET');
+    expect(gatewayPayload.gateway.sourceDomain.domain).toBe(6);
+    expect(gatewayPayload.gateway.destinationDomain.domain).toBe(26);
+    expect(gatewayPayload.gateway.verifiedRecipientAddress).toBe(
+      destinationAddress,
+    );
+    expect(gatewayPayload.gateway.depositorAddress).toBe(
+      '0x5555555555555555555555555555555555555555',
+    );
+    expect(gatewayPayload.gateway.valueBaseUnits).toBe('10250000');
+    expect(gatewayPayload.gateway.api.host).toBe(
+      'https://gateway-api-testnet.circle.com',
+    );
+    expect(gatewayPayload.gateway.contracts).toEqual(
+      expect.objectContaining({
+        sourceGatewayWallet: '0x0077777d7EBA4688BDeF3E311b846F25870A19B9',
+        destinationGatewayMinter: '0x0022222ABE238Cc2C7Bb1f21003F0a260052475B',
+        sourceUsdc: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+        destinationUsdc: '0x3600000000000000000000000000000000000000',
+      }),
+    );
+    expect(
+      gatewayPayload.gateway.apiReadyPayload.transfer.body[0].burnIntent.spec,
+    ).toEqual(
+      expect.objectContaining({
+        sourceDomain: 6,
+        destinationDomain: 26,
+        destinationRecipient: destinationAddress,
+        value: '10250000',
+      }),
+    );
+
+    const paymasterResponse = await request(app.getHttpServer())
+      .post('/v1/integrations/circle/paymaster/user-operations')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .set('Idempotency-Key', `arc-paymaster-${createUniqueSuffix()}`)
+      .send({
+        chain: destinationNetwork.chain.slug,
+        asset: 'USDC',
+        recipientIdentifier,
+        destinationAddress,
+        senderAddress: '0x6666666666666666666666666666666666666666',
+        amount: '1.50',
+        entryPointVersion: 'V0_8',
+      })
+      .expect(201);
+
+    const paymasterPayload = readApiObject<{
+      product: string;
+      chain: string;
+      readyToInitiate: boolean;
+      recommendation: string;
+      paymaster: {
+        entryPointVersion: string;
+        environment: string;
+        circleSymbol: string;
+        paymasterContractAddress: string;
+        usdcTokenAddress: string;
+        verifiedRecipientAddress: string;
+        valueBaseUnits: string;
+        calls: Array<{
+          functionName: string;
+          args: [string, string];
+        }>;
+      };
+    }>(paymasterResponse.body as unknown);
+
+    expect(paymasterPayload).toEqual(
+      expect.objectContaining({
+        product: 'PAYMASTER',
+        chain: 'arc-testnet',
+        readyToInitiate: true,
+        recommendation: 'prepare_user_operation',
+      }),
+    );
+    expect(paymasterPayload.paymaster).toEqual(
+      expect.objectContaining({
+        entryPointVersion: 'V0_8',
+        environment: 'TESTNET',
+        circleSymbol: 'ARC-TESTNET',
+        paymasterContractAddress: '0x3BA9A96eE3eFf3A69E2B18886AcF52027EFF8966',
+        usdcTokenAddress: '0x3600000000000000000000000000000000000000',
+        verifiedRecipientAddress: destinationAddress,
+        valueBaseUnits: '1500000',
+      }),
+    );
+    expect(paymasterPayload.paymaster.calls[0]).toEqual({
+      to: '0x3600000000000000000000000000000000000000',
+      functionName: 'transfer',
+      args: [destinationAddress, '1500000'],
+    });
+
+    const walletsResponse = await request(app.getHttpServer())
+      .post('/v1/integrations/circle/wallets/transfers')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .set('Idempotency-Key', `arc-wallets-${createUniqueSuffix()}`)
+      .send({
+        chain: destinationNetwork.chain.slug,
+        asset: 'USDC',
+        recipientIdentifier,
+        destinationAddress,
+        walletId: 'wallet-arc-1',
+        amount: '2.00',
+        feeLevel: 'HIGH',
+      })
+      .expect(201);
+
+    const walletsPayload = readApiObject<{
+      product: string;
+      chain: string;
+      readyToInitiate: boolean;
+      wallets: {
+        endpoint: {
+          url: string;
+        };
+        circleChain: {
+          circleChainCode: string;
+        };
+        tokenAddress: string;
+        apiReadyPayload: {
+          body: {
+            blockchain: string;
+            destinationAddress: string;
+            amounts: string[];
+            walletId: string;
+            tokenAddress: string;
+          };
+        };
+      };
+    }>(walletsResponse.body as unknown);
+
+    expect(walletsPayload).toEqual(
+      expect.objectContaining({
+        product: 'WALLETS',
+        chain: 'arc-testnet',
+        readyToInitiate: true,
+      }),
+    );
+    expect(walletsPayload.wallets.endpoint.url).toBe(
+      'https://api.circle.com/v1/w3s/developer/transactions/transfer',
+    );
+    expect(walletsPayload.wallets.circleChain.circleChainCode).toBe(
+      'ARC-TESTNET',
+    );
+    expect(walletsPayload.wallets.tokenAddress).toBe(
+      '0x3600000000000000000000000000000000000000',
+    );
+    expect(walletsPayload.wallets.apiReadyPayload.body).toEqual(
+      expect.objectContaining({
+        blockchain: 'ARC-TESTNET',
+        destinationAddress,
+        amounts: ['2.00'],
+        walletId: 'wallet-arc-1',
+        tokenAddress: '0x3600000000000000000000000000000000000000',
+      }),
+    );
+
+    const contractsResponse = await request(app.getHttpServer())
+      .post('/v1/integrations/circle/contracts/executions')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .set('Idempotency-Key', `arc-contracts-${createUniqueSuffix()}`)
+      .send({
+        chain: destinationNetwork.chain.slug,
+        asset: 'USDC',
+        recipientIdentifier,
+        destinationAddress,
+        contractAddress: '0x3600000000000000000000000000000000000000',
+        abiFunctionSignature: 'transfer(address,uint256)',
+        abiParameters: [destinationAddress, '1000000'],
+        amount: '1.00',
+        walletId: 'wallet-arc-1',
+      })
+      .expect(201);
+
+    const contractsPayload = readApiObject<{
+      product: string;
+      chain: string;
+      readyToInitiate: boolean;
+      contracts: {
+        endpoint: {
+          url: string;
+        };
+        circleChain: {
+          circleChainCode: string;
+        };
+        contractAddress: string;
+        verifiedRecipientAddress: string;
+        apiReadyPayload: {
+          body: {
+            blockchain: string;
+            contractAddress: string;
+            abiFunctionSignature: string;
+            abiParameters: string[];
+            walletId: string;
+          };
+        };
+      };
+    }>(contractsResponse.body as unknown);
+
+    expect(contractsPayload).toEqual(
+      expect.objectContaining({
+        product: 'CONTRACTS',
+        chain: 'arc-testnet',
+        readyToInitiate: true,
+      }),
+    );
+    expect(contractsPayload.contracts.endpoint.url).toBe(
+      'https://api.circle.com/v1/w3s/developer/transactions/contractExecution',
+    );
+    expect(contractsPayload.contracts.circleChain.circleChainCode).toBe(
+      'ARC-TESTNET',
+    );
+    expect(contractsPayload.contracts.contractAddress).toBe(
+      '0x3600000000000000000000000000000000000000',
+    );
+    expect(contractsPayload.contracts.verifiedRecipientAddress).toBe(
+      destinationAddress,
+    );
+    expect(contractsPayload.contracts.apiReadyPayload.body).toEqual(
+      expect.objectContaining({
+        blockchain: 'ARC-TESTNET',
+        contractAddress: '0x3600000000000000000000000000000000000000',
+        abiFunctionSignature: 'transfer(address,uint256)',
+        abiParameters: [destinationAddress, '1000000'],
+        walletId: 'wallet-arc-1',
+      }),
+    );
+
+    const analyticsResponse = await request(app.getHttpServer())
+      .get('/v1/integrations/circle/analytics?days=30')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .expect(200);
+
+    const analyticsPayload = readApiObject<{
+      funnel: {
+        byProduct: Array<{
+          key: string;
+        }>;
+        byEventType: Array<{
+          key: string;
+        }>;
+      };
+      coverage: {
+        gateway: {
+          activeChainCount: number;
+          directedCorridorCount: number;
+        };
+        paymaster: {
+          activeChainCount: number;
+        };
+        wallets: {
+          activeChainCount: number;
+        };
+        contracts: {
+          activeChainCount: number;
+        };
+      };
+    }>(analyticsResponse.body as unknown);
+
+    for (const product of [
+      'BRIDGE_KIT',
+      'CCTP',
+      'GATEWAY',
+      'PAYMASTER',
+      'WALLETS',
+      'CONTRACTS',
+    ]) {
+      expect(analyticsPayload.funnel.byProduct).toContainEqual(
+        expect.objectContaining({
+          key: product,
+        }),
+      );
+    }
+
+    for (const eventType of [
+      'BRIDGE_KIT_TRANSFER',
+      'CCTP_TRANSFER',
+      'GATEWAY_TRANSFER',
+      'PAYMASTER_USER_OPERATION',
+      'WALLETS_TRANSFER',
+      'CONTRACT_EXECUTION',
+    ]) {
+      expect(analyticsPayload.funnel.byEventType).toContainEqual(
+        expect.objectContaining({
+          key: eventType,
+        }),
+      );
+    }
+
+    expect(analyticsPayload.coverage.gateway.activeChainCount).toBeGreaterThan(
+      0,
+    );
+    expect(
+      analyticsPayload.coverage.gateway.directedCorridorCount,
+    ).toBeGreaterThan(0);
+    expect(
+      analyticsPayload.coverage.paymaster.activeChainCount,
+    ).toBeGreaterThan(0);
+    expect(analyticsPayload.coverage.wallets.activeChainCount).toBeGreaterThan(
+      0,
+    );
+    expect(
+      analyticsPayload.coverage.contracts.activeChainCount,
+    ).toBeGreaterThan(0);
+  });
+
+  it('blocks Circle transfer plans that mix mainnet and testnet chains', async () => {
+    const requester = await createRequesterPartner();
+    const mainnetNetwork = await ensureUsdcCorridor({
+      chainSlug: 'ethereum',
+      chainDisplayName: 'Ethereum',
+      contractAddress: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+    });
+    const arcNetwork = await ensureUsdcCorridor({
+      chainSlug: 'arc-testnet',
+      chainDisplayName: 'Arc Testnet',
+      contractAddress: '0x3600000000000000000000000000000000000000',
+    });
+    const destinationAddress = '0x4444444444444444444444444444444444444444';
+    const recipientIdentifier = `mixed-env-${createUniqueSuffix()}@wallet`;
+
+    await createAttestedDestination({
+      assetNetworkId: arcNetwork.id,
+      address: destinationAddress,
+      recipientIdentifier,
+    });
+
+    await request(app.getHttpServer())
+      .post('/v1/integrations/circle/pre-send-verification')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .set('Idempotency-Key', `mixed-env-${createUniqueSuffix()}`)
+      .send({
+        product: 'CCTP',
+        sourceChain: mainnetNetwork.chain.slug,
+        destinationChain: arcNetwork.chain.slug,
+        asset: 'USDC',
+        recipientIdentifier,
+        destinationAddress,
+        amount: '10',
+      })
+      .expect(400);
   });
 
   async function createRequesterPartner() {
@@ -433,6 +1148,7 @@ describe('Circle integration adapter (e2e)', () => {
   async function createAttestedDestination(params: {
     assetNetworkId: string;
     address: string;
+    addressNormalized?: string;
     recipientIdentifier: string;
   }) {
     const partner = await prismaClient.partner.create({
@@ -475,12 +1191,19 @@ describe('Circle integration adapter (e2e)', () => {
       },
     });
 
+    const addressNormalized =
+      params.addressNormalized ?? params.address.toLowerCase();
+
     await prismaClient.recipientDestination.create({
       data: {
         recipientId: recipient.id,
         assetNetworkId: params.assetNetworkId,
         addressRaw: params.address,
-        addressNormalized: params.address.toLowerCase(),
+        addressNormalized,
+        addressNormalizedBlindIndex: buildBlindIndex(
+          addressNormalized,
+          webhookSigningMasterSecret,
+        ),
         status: DestinationStatus.ACTIVE,
         isDefault: true,
         effectiveFrom: new Date(),
@@ -518,7 +1241,10 @@ describe('Circle integration adapter (e2e)', () => {
   async function ensureStablecoinCorridor(params: {
     chainSlug: string;
     chainDisplayName: string;
+    chainFamily?: ChainFamily;
     contractAddress: string;
+    contractAddressNormalized?: string;
+    tokenStandard?: TokenStandard;
     assetCode: string;
     assetSymbol: string;
     assetDisplayName: string;
@@ -529,13 +1255,13 @@ describe('Circle integration adapter (e2e)', () => {
       },
       update: {
         displayName: params.chainDisplayName,
-        family: ChainFamily.EVM,
+        family: params.chainFamily ?? ChainFamily.EVM,
         isActive: true,
       },
       create: {
         slug: params.chainSlug,
         displayName: params.chainDisplayName,
-        family: ChainFamily.EVM,
+        family: params.chainFamily ?? ChainFamily.EVM,
       },
     });
     const asset = await prismaClient.asset.upsert({
@@ -553,7 +1279,11 @@ describe('Circle integration adapter (e2e)', () => {
         displayName: params.assetDisplayName,
       },
     });
-    const contractAddressNormalized = params.contractAddress.toLowerCase();
+    const contractAddressNormalized =
+      params.contractAddressNormalized ??
+      (params.chainFamily === ChainFamily.TRON
+        ? params.contractAddress
+        : params.contractAddress.toLowerCase());
 
     return prismaClient.assetNetwork.upsert({
       where: {
@@ -564,7 +1294,7 @@ describe('Circle integration adapter (e2e)', () => {
         },
       },
       update: {
-        standard: TokenStandard.ERC20,
+        standard: params.tokenStandard ?? TokenStandard.ERC20,
         contractAddressRaw: params.contractAddress,
         decimals: 6,
         isActive: true,
@@ -572,7 +1302,7 @@ describe('Circle integration adapter (e2e)', () => {
       create: {
         assetId: asset.id,
         chainId: chain.id,
-        standard: TokenStandard.ERC20,
+        standard: params.tokenStandard ?? TokenStandard.ERC20,
         contractAddressRaw: params.contractAddress,
         contractAddressNormalized,
         decimals: 6,

@@ -107,6 +107,12 @@ DATABASE_APPLICATION_NAME="vervet-backend"
 - `POST /v1/integrations/circle/pre-send-verification`
 - `POST /v1/integrations/circle/bridge-kit/transfers`
 - `POST /v1/integrations/circle/cctp/transfers`
+- `POST /v1/integrations/circle/gateway/transfers`
+- `POST /v1/integrations/circle/paymaster/user-operations`
+- `POST /v1/integrations/circle/wallets/transfers`
+- `POST /v1/integrations/circle/contracts/executions`
+- `GET /v1/integrations/circle/analytics`
+- `POST /v1/integrations/x402/payments/verify`
 
 ## Admin Bootstrap Auth
 
@@ -300,6 +306,97 @@ paths, and `MessageTransmitterV2.receiveMessage` parameters. The wrapper is
 USDC-only because Circle CCTP transfers native USDC. EURC remains supported by
 the generic Vervet verification layer, but it is verification-only for Circle
 transfer wrappers unless Circle exposes a compatible EURC transfer rail.
+Circle transfer wrappers are environment-aware: mainnet chains plan against
+mainnet chains, while Arc Testnet plans against supported testnet chains such as
+Base Sepolia and Ethereum Sepolia. Mixed mainnet-to-testnet plans are rejected.
+
+Gateway transfer planning is available at:
+
+```http
+POST /v1/integrations/circle/gateway/transfers
+Authorization: Bearer <secret>
+Idempotency-Key: <client-generated-id>
+```
+
+The Gateway wrapper runs Vervet verification first, maps source and destination
+chains to Gateway domains, and returns API-ready balance, estimate, and transfer
+payloads for unified-balance USDC movement. It is USDC-only.
+
+Paymaster user-operation planning is available at:
+
+```http
+POST /v1/integrations/circle/paymaster/user-operations
+Authorization: Bearer <secret>
+Idempotency-Key: <client-generated-id>
+```
+
+The Paymaster wrapper verifies the recipient on the target chain, selects the
+Circle Paymaster contract for the requested EntryPoint version, and returns a
+USDC permit template plus user-operation patch data. It is a same-chain USDC gas
+payment planning route.
+
+Circle Wallets reference sends are available at:
+
+```http
+POST /v1/integrations/circle/wallets/transfers
+Authorization: Bearer <secret>
+Idempotency-Key: <client-generated-id>
+```
+
+The Wallets wrapper verifies the destination, maps the Vervet chain slug to a
+Circle Wallets blockchain code, and returns a `transfer` request body that can be
+submitted to Circle's developer-controlled wallet API.
+
+Circle Contracts execution planning is available at:
+
+```http
+POST /v1/integrations/circle/contracts/executions
+Authorization: Bearer <secret>
+Idempotency-Key: <client-generated-id>
+```
+
+The Contracts wrapper verifies the recipient before returning a Circle Wallets
+contract-execution request body. It supports ABI-function and raw-call-data
+plans on Circle-supported EVM chains.
+
+Tron is supported through the generic Vervet verification model for TRX, USDT
+TRC20, and USDC TRC20 corridors. It is not enabled in Circle transfer wrappers
+because Circle CCTP and Bridge Kit do not expose Tron transfer support in the
+current adapter set.
+
+Partner-facing Circle integration instructions live in
+[docs/circle-integration-guide.md](docs/circle-integration-guide.md).
+
+x402 payment-recipient verification is available at:
+
+```http
+POST /v1/integrations/x402/payments/verify
+Authorization: Bearer <secret>
+Idempotency-Key: <client-generated-id>
+```
+
+The x402 adapter verifies a payment requirement's `payTo` address against the
+intended Vervet recipient before the resource server accepts, verifies, or
+settles the payment payload. It understands CAIP-2 networks such as
+`eip155:8453` for Base and maps them to Vervet chain slugs before running the
+same `/v1/resolution/verify` engine. This route does not settle x402 payments or
+act as a facilitator.
+
+Partner-facing x402 integration instructions live in
+[docs/x402-integration-guide.md](docs/x402-integration-guide.md).
+
+Circle analytics are available at:
+
+```http
+GET /v1/integrations/circle/analytics?days=30
+Authorization: Bearer <secret>
+```
+
+Analytics are partner-scoped and report USDC/EURC verification volume,
+verification rate, destination-chain distribution, and enabled Circle coverage
+for Bridge Kit, CCTP, Gateway, Paymaster, Wallets, Contracts, USDC, and EURC.
+Circle adapter routes also write integration events for source-to-destination
+funnel analytics by product, event type, and corridor.
 
 ## Automated Worker
 
@@ -403,9 +500,9 @@ Sensitive write operations emit records into the `AuditLog` table, including:
 
 ## Notes
 
-- Seeded chain metadata now covers the core product networks: Base, Ethereum, BNB Smart Chain, Polygon PoS, Solana, TON, Algorand, Sui, Hedera, and Bitcoin. Existing Circle ecosystem corridors remain enabled for Arbitrum, OP Mainnet, Avalanche C-Chain, Unichain, World Chain, and Tron.
+- Seeded chain metadata now covers the core product networks: Base, Ethereum, BNB Smart Chain, Polygon PoS, Solana, TON, Algorand, Sui, Hedera, Bitcoin, and Tron. Circle ecosystem corridors remain enabled for Arbitrum, OP Mainnet, Avalanche C-Chain, Unichain, World Chain, Ethereum Sepolia, Base Sepolia, and Arc Testnet.
 - Seeded assets include BTC, ETH, USDT, USDC, HBAR, TON, SOL, SUI, and BNB, plus existing EURC/TRX support.
-- Seeded corridors include native BTC, ETH, BNB, HBAR, TON, SOL, and SUI; USDC on Ethereum, Base, Arbitrum, OP Mainnet, Polygon PoS, Avalanche C-Chain, BNB Smart Chain, Tron, Solana, Unichain, World Chain, Algorand, Hedera, and Sui; USDT on Ethereum, BNB Smart Chain, Polygon PoS, Solana, TON, and Algorand; and EURC on Ethereum, Base, Avalanche C-Chain, Solana, and World Chain.
+- Seeded corridors include native BTC, ETH, TRX, BNB, HBAR, TON, SOL, and SUI; USDC on Ethereum, Ethereum Sepolia, Base, Base Sepolia, Arc Testnet, Arbitrum, OP Mainnet, Polygon PoS, Avalanche C-Chain, BNB Smart Chain, Tron, Solana, Unichain, World Chain, Algorand, Hedera, and Sui; USDT on Ethereum, BNB Smart Chain, Polygon PoS, Tron, Solana, TON, and Algorand; and EURC on Ethereum, Base, Arc Testnet, Avalanche C-Chain, Solana, and World Chain.
 
 ## Verification
 
