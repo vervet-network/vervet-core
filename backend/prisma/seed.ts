@@ -701,7 +701,178 @@ async function ensureChains() {
     },
   });
 
-  return { ethereum, tron, solana, base, bnbSmartChain };
+  const arbitrum = await prisma.chain.upsert({
+    where: { slug: 'arbitrum' },
+    update: {
+      displayName: 'Arbitrum',
+      family: ChainFamily.EVM,
+      isActive: true,
+    },
+    create: {
+      slug: 'arbitrum',
+      displayName: 'Arbitrum',
+      family: ChainFamily.EVM,
+    },
+  });
+
+  const optimism = await prisma.chain.upsert({
+    where: { slug: 'optimism' },
+    update: {
+      displayName: 'OP Mainnet',
+      family: ChainFamily.EVM,
+      isActive: true,
+    },
+    create: {
+      slug: 'optimism',
+      displayName: 'OP Mainnet',
+      family: ChainFamily.EVM,
+    },
+  });
+
+  const polygon = await prisma.chain.upsert({
+    where: { slug: 'polygon' },
+    update: {
+      displayName: 'Polygon PoS',
+      family: ChainFamily.EVM,
+      isActive: true,
+    },
+    create: {
+      slug: 'polygon',
+      displayName: 'Polygon PoS',
+      family: ChainFamily.EVM,
+    },
+  });
+
+  const avalanche = await prisma.chain.upsert({
+    where: { slug: 'avalanche' },
+    update: {
+      displayName: 'Avalanche C-Chain',
+      family: ChainFamily.EVM,
+      isActive: true,
+    },
+    create: {
+      slug: 'avalanche',
+      displayName: 'Avalanche C-Chain',
+      family: ChainFamily.EVM,
+    },
+  });
+
+  const unichain = await prisma.chain.upsert({
+    where: { slug: 'unichain' },
+    update: {
+      displayName: 'Unichain',
+      family: ChainFamily.EVM,
+      isActive: true,
+    },
+    create: {
+      slug: 'unichain',
+      displayName: 'Unichain',
+      family: ChainFamily.EVM,
+    },
+  });
+
+  const worldChain = await prisma.chain.upsert({
+    where: { slug: 'world-chain' },
+    update: {
+      displayName: 'World Chain',
+      family: ChainFamily.EVM,
+      isActive: true,
+    },
+    create: {
+      slug: 'world-chain',
+      displayName: 'World Chain',
+      family: ChainFamily.EVM,
+    },
+  });
+
+  const ton = await prisma.chain.upsert({
+    where: { slug: 'ton' },
+    update: {
+      displayName: 'TON',
+      family: ChainFamily.OTHER,
+      isActive: true,
+    },
+    create: {
+      slug: 'ton',
+      displayName: 'TON',
+      family: ChainFamily.OTHER,
+    },
+  });
+
+  const algorand = await prisma.chain.upsert({
+    where: { slug: 'algorand' },
+    update: {
+      displayName: 'Algorand',
+      family: ChainFamily.OTHER,
+      isActive: true,
+    },
+    create: {
+      slug: 'algorand',
+      displayName: 'Algorand',
+      family: ChainFamily.OTHER,
+    },
+  });
+
+  const sui = await prisma.chain.upsert({
+    where: { slug: 'sui' },
+    update: {
+      displayName: 'Sui',
+      family: ChainFamily.OTHER,
+      isActive: true,
+    },
+    create: {
+      slug: 'sui',
+      displayName: 'Sui',
+      family: ChainFamily.OTHER,
+    },
+  });
+
+  const hedera = await prisma.chain.upsert({
+    where: { slug: 'hedera' },
+    update: {
+      displayName: 'Hedera',
+      family: ChainFamily.OTHER,
+      isActive: true,
+    },
+    create: {
+      slug: 'hedera',
+      displayName: 'Hedera',
+      family: ChainFamily.OTHER,
+    },
+  });
+
+  const bitcoin = await prisma.chain.upsert({
+    where: { slug: 'bitcoin' },
+    update: {
+      displayName: 'Bitcoin',
+      family: ChainFamily.OTHER,
+      isActive: true,
+    },
+    create: {
+      slug: 'bitcoin',
+      displayName: 'Bitcoin',
+      family: ChainFamily.OTHER,
+    },
+  });
+
+  return {
+    ethereum,
+    tron,
+    solana,
+    base,
+    bnbSmartChain,
+    arbitrum,
+    optimism,
+    polygon,
+    avalanche,
+    unichain,
+    worldChain,
+    ton,
+    algorand,
+    sui,
+    hedera,
+    bitcoin,
+  };
 }
 
 async function ensureAssets() {
@@ -747,6 +918,90 @@ async function ensureAssets() {
     },
   });
 
+  const btc = await prisma.asset.upsert({
+    where: { code: 'btc' },
+    update: {
+      symbol: 'BTC',
+      displayName: 'Bitcoin',
+      isActive: true,
+    },
+    create: {
+      code: 'btc',
+      symbol: 'BTC',
+      displayName: 'Bitcoin',
+    },
+  });
+
+  const usdt = await prisma.asset.upsert({
+    where: { code: 'usdt' },
+    update: {
+      symbol: 'USDT',
+      displayName: 'Tether USD',
+      isActive: true,
+    },
+    create: {
+      code: 'usdt',
+      symbol: 'USDT',
+      displayName: 'Tether USD',
+    },
+  });
+
+  const hbar = await prisma.asset.upsert({
+    where: { code: 'hbar' },
+    update: {
+      symbol: 'HBAR',
+      displayName: 'Hedera',
+      isActive: true,
+    },
+    create: {
+      code: 'hbar',
+      symbol: 'HBAR',
+      displayName: 'Hedera',
+    },
+  });
+
+  const ton = await prisma.asset.upsert({
+    where: { code: 'ton' },
+    update: {
+      symbol: 'TON',
+      displayName: 'Toncoin',
+      isActive: true,
+    },
+    create: {
+      code: 'ton',
+      symbol: 'TON',
+      displayName: 'Toncoin',
+    },
+  });
+
+  const sui = await prisma.asset.upsert({
+    where: { code: 'sui' },
+    update: {
+      symbol: 'SUI',
+      displayName: 'Sui',
+      isActive: true,
+    },
+    create: {
+      code: 'sui',
+      symbol: 'SUI',
+      displayName: 'Sui',
+    },
+  });
+
+  const bnb = await prisma.asset.upsert({
+    where: { code: 'bnb' },
+    update: {
+      symbol: 'BNB',
+      displayName: 'BNB',
+      isActive: true,
+    },
+    create: {
+      code: 'bnb',
+      symbol: 'BNB',
+      displayName: 'BNB',
+    },
+  });
+
   const usdc = await prisma.asset.upsert({
     where: { code: 'usdc' },
     update: {
@@ -761,7 +1016,63 @@ async function ensureAssets() {
     },
   });
 
-  return { eth, trx, sol, usdc };
+  const eurc = await prisma.asset.upsert({
+    where: { code: 'eurc' },
+    update: {
+      symbol: 'EURC',
+      displayName: 'EURC',
+      isActive: true,
+    },
+    create: {
+      code: 'eurc',
+      symbol: 'EURC',
+      displayName: 'EURC',
+    },
+  });
+
+  return { eth, trx, sol, btc, usdt, hbar, ton, sui, bnb, usdc, eurc };
+}
+
+async function upsertAssetNetwork(params: {
+  assetId: string;
+  chainId: string;
+  standard: TokenStandard;
+  contractAddressRaw?: string;
+  contractAddressNormalized?: string;
+  decimals?: number;
+  memoPolicy?: MemoPolicy;
+  memoLabel?: string;
+}) {
+  const contractAddressNormalized = params.contractAddressNormalized ?? '';
+  const memoPolicy = params.memoPolicy ?? MemoPolicy.NONE;
+
+  return prisma.assetNetwork.upsert({
+    where: {
+      assetId_chainId_contractAddressNormalized: {
+        assetId: params.assetId,
+        chainId: params.chainId,
+        contractAddressNormalized,
+      },
+    },
+    update: {
+      standard: params.standard,
+      contractAddressRaw: params.contractAddressRaw ?? null,
+      decimals: params.decimals ?? null,
+      memoPolicy,
+      memoLabel: params.memoLabel ?? null,
+      isActive: true,
+    },
+    create: {
+      assetId: params.assetId,
+      chainId: params.chainId,
+      standard: params.standard,
+      contractAddressRaw: params.contractAddressRaw,
+      contractAddressNormalized,
+      decimals: params.decimals,
+      memoPolicy,
+      memoLabel: params.memoLabel,
+    },
+  });
 }
 
 async function ensureAssetNetworks(
@@ -778,6 +1089,7 @@ async function ensureAssetNetworks(
     },
     update: {
       standard: TokenStandard.NATIVE,
+      decimals: 18,
       memoPolicy: MemoPolicy.NONE,
       isActive: true,
     },
@@ -785,6 +1097,7 @@ async function ensureAssetNetworks(
       assetId: assets.eth.id,
       chainId: chains.ethereum.id,
       standard: TokenStandard.NATIVE,
+      decimals: 18,
       memoPolicy: MemoPolicy.NONE,
     },
   });
@@ -799,6 +1112,7 @@ async function ensureAssetNetworks(
     },
     update: {
       standard: TokenStandard.NATIVE,
+      decimals: 6,
       memoPolicy: MemoPolicy.NONE,
       isActive: true,
     },
@@ -806,6 +1120,7 @@ async function ensureAssetNetworks(
       assetId: assets.trx.id,
       chainId: chains.tron.id,
       standard: TokenStandard.NATIVE,
+      decimals: 6,
       memoPolicy: MemoPolicy.NONE,
     },
   });
@@ -820,6 +1135,7 @@ async function ensureAssetNetworks(
     },
     update: {
       standard: TokenStandard.NATIVE,
+      decimals: 9,
       memoPolicy: MemoPolicy.NONE,
       isActive: true,
     },
@@ -827,8 +1143,51 @@ async function ensureAssetNetworks(
       assetId: assets.sol.id,
       chainId: chains.solana.id,
       standard: TokenStandard.NATIVE,
+      decimals: 9,
       memoPolicy: MemoPolicy.NONE,
     },
+  });
+
+  const bitcoinBtc = await upsertAssetNetwork({
+    assetId: assets.btc.id,
+    chainId: chains.bitcoin.id,
+    standard: TokenStandard.NATIVE,
+    decimals: 8,
+  });
+
+  const baseEth = await upsertAssetNetwork({
+    assetId: assets.eth.id,
+    chainId: chains.base.id,
+    standard: TokenStandard.NATIVE,
+    decimals: 18,
+  });
+
+  const bnbSmartChainBnb = await upsertAssetNetwork({
+    assetId: assets.bnb.id,
+    chainId: chains.bnbSmartChain.id,
+    standard: TokenStandard.NATIVE,
+    decimals: 18,
+  });
+
+  const hederaHbar = await upsertAssetNetwork({
+    assetId: assets.hbar.id,
+    chainId: chains.hedera.id,
+    standard: TokenStandard.NATIVE,
+    decimals: 8,
+  });
+
+  const tonTon = await upsertAssetNetwork({
+    assetId: assets.ton.id,
+    chainId: chains.ton.id,
+    standard: TokenStandard.NATIVE,
+    decimals: 9,
+  });
+
+  const suiSui = await upsertAssetNetwork({
+    assetId: assets.sui.id,
+    chainId: chains.sui.id,
+    standard: TokenStandard.NATIVE,
+    decimals: 9,
   });
 
   const ethereumUsdc = await prisma.assetNetwork.upsert({
@@ -956,15 +1315,400 @@ async function ensureAssetNetworks(
     },
   });
 
+  const arbitrumUsdc = await prisma.assetNetwork.upsert({
+    where: {
+      assetId_chainId_contractAddressNormalized: {
+        assetId: assets.usdc.id,
+        chainId: chains.arbitrum.id,
+        contractAddressNormalized: '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
+      },
+    },
+    update: {
+      standard: TokenStandard.ERC20,
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+      isActive: true,
+    },
+    create: {
+      assetId: assets.usdc.id,
+      chainId: chains.arbitrum.id,
+      standard: TokenStandard.ERC20,
+      contractAddressRaw: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+      contractAddressNormalized: '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+    },
+  });
+
+  const avalancheUsdc = await prisma.assetNetwork.upsert({
+    where: {
+      assetId_chainId_contractAddressNormalized: {
+        assetId: assets.usdc.id,
+        chainId: chains.avalanche.id,
+        contractAddressNormalized: '0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e',
+      },
+    },
+    update: {
+      standard: TokenStandard.ERC20,
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+      isActive: true,
+    },
+    create: {
+      assetId: assets.usdc.id,
+      chainId: chains.avalanche.id,
+      standard: TokenStandard.ERC20,
+      contractAddressRaw: '0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E',
+      contractAddressNormalized: '0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e',
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+    },
+  });
+
+  const optimismUsdc = await prisma.assetNetwork.upsert({
+    where: {
+      assetId_chainId_contractAddressNormalized: {
+        assetId: assets.usdc.id,
+        chainId: chains.optimism.id,
+        contractAddressNormalized: '0x0b2c639c533813f4aa9d7837caf62653d097ff85',
+      },
+    },
+    update: {
+      standard: TokenStandard.ERC20,
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+      isActive: true,
+    },
+    create: {
+      assetId: assets.usdc.id,
+      chainId: chains.optimism.id,
+      standard: TokenStandard.ERC20,
+      contractAddressRaw: '0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85',
+      contractAddressNormalized: '0x0b2c639c533813f4aa9d7837caf62653d097ff85',
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+    },
+  });
+
+  const polygonUsdc = await prisma.assetNetwork.upsert({
+    where: {
+      assetId_chainId_contractAddressNormalized: {
+        assetId: assets.usdc.id,
+        chainId: chains.polygon.id,
+        contractAddressNormalized: '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359',
+      },
+    },
+    update: {
+      standard: TokenStandard.ERC20,
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+      isActive: true,
+    },
+    create: {
+      assetId: assets.usdc.id,
+      chainId: chains.polygon.id,
+      standard: TokenStandard.ERC20,
+      contractAddressRaw: '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359',
+      contractAddressNormalized: '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359',
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+    },
+  });
+
+  const unichainUsdc = await prisma.assetNetwork.upsert({
+    where: {
+      assetId_chainId_contractAddressNormalized: {
+        assetId: assets.usdc.id,
+        chainId: chains.unichain.id,
+        contractAddressNormalized: '0x078d782b760474a361dda0af3839290b0ef57ad6',
+      },
+    },
+    update: {
+      standard: TokenStandard.ERC20,
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+      isActive: true,
+    },
+    create: {
+      assetId: assets.usdc.id,
+      chainId: chains.unichain.id,
+      standard: TokenStandard.ERC20,
+      contractAddressRaw: '0x078D782b760474a361dDA0AF3839290b0EF57AD6',
+      contractAddressNormalized: '0x078d782b760474a361dda0af3839290b0ef57ad6',
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+    },
+  });
+
+  const worldChainUsdc = await prisma.assetNetwork.upsert({
+    where: {
+      assetId_chainId_contractAddressNormalized: {
+        assetId: assets.usdc.id,
+        chainId: chains.worldChain.id,
+        contractAddressNormalized: '0x79a02482a880bce3f13e09da970dc34db4cd24d1',
+      },
+    },
+    update: {
+      standard: TokenStandard.ERC20,
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+      isActive: true,
+    },
+    create: {
+      assetId: assets.usdc.id,
+      chainId: chains.worldChain.id,
+      standard: TokenStandard.ERC20,
+      contractAddressRaw: '0x79A02482A880bCe3F13E09da970dC34dB4cD24D1',
+      contractAddressNormalized: '0x79a02482a880bce3f13e09da970dc34db4cd24d1',
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+    },
+  });
+
+  const algorandUsdc = await upsertAssetNetwork({
+    assetId: assets.usdc.id,
+    chainId: chains.algorand.id,
+    standard: TokenStandard.OTHER,
+    contractAddressRaw: '31566704',
+    contractAddressNormalized: '31566704',
+    decimals: 6,
+  });
+
+  const hederaUsdc = await upsertAssetNetwork({
+    assetId: assets.usdc.id,
+    chainId: chains.hedera.id,
+    standard: TokenStandard.OTHER,
+    contractAddressRaw: '0.0.456858',
+    contractAddressNormalized: '0.0.456858',
+    decimals: 6,
+  });
+
+  const suiUsdc = await upsertAssetNetwork({
+    assetId: assets.usdc.id,
+    chainId: chains.sui.id,
+    standard: TokenStandard.OTHER,
+    contractAddressRaw:
+      '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC',
+    contractAddressNormalized:
+      '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC',
+    decimals: 6,
+  });
+
+  const ethereumUsdt = await upsertAssetNetwork({
+    assetId: assets.usdt.id,
+    chainId: chains.ethereum.id,
+    standard: TokenStandard.ERC20,
+    contractAddressRaw: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
+    contractAddressNormalized: '0xdac17f958d2ee523a2206206994597c13d831ec7',
+    decimals: 6,
+  });
+
+  const bnbSmartChainUsdt = await upsertAssetNetwork({
+    assetId: assets.usdt.id,
+    chainId: chains.bnbSmartChain.id,
+    standard: TokenStandard.ERC20,
+    contractAddressRaw: '0x55d398326f99059fF775485246999027B3197955',
+    contractAddressNormalized: '0x55d398326f99059ff775485246999027b3197955',
+    decimals: 18,
+  });
+
+  const polygonUsdt = await upsertAssetNetwork({
+    assetId: assets.usdt.id,
+    chainId: chains.polygon.id,
+    standard: TokenStandard.ERC20,
+    contractAddressRaw: '0xc2132D05D31c914a87C6611C10748AEb04B58e8F',
+    contractAddressNormalized: '0xc2132d05d31c914a87c6611c10748aeb04b58e8f',
+    decimals: 6,
+  });
+
+  const solanaUsdt = await upsertAssetNetwork({
+    assetId: assets.usdt.id,
+    chainId: chains.solana.id,
+    standard: TokenStandard.SPL,
+    contractAddressRaw: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+    contractAddressNormalized: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+    decimals: 6,
+  });
+
+  const tonUsdt = await upsertAssetNetwork({
+    assetId: assets.usdt.id,
+    chainId: chains.ton.id,
+    standard: TokenStandard.OTHER,
+    contractAddressRaw: 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs',
+    contractAddressNormalized:
+      'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs',
+    decimals: 6,
+  });
+
+  const algorandUsdt = await upsertAssetNetwork({
+    assetId: assets.usdt.id,
+    chainId: chains.algorand.id,
+    standard: TokenStandard.OTHER,
+    contractAddressRaw: '312769',
+    contractAddressNormalized: '312769',
+    decimals: 6,
+  });
+
+  const ethereumEurc = await prisma.assetNetwork.upsert({
+    where: {
+      assetId_chainId_contractAddressNormalized: {
+        assetId: assets.eurc.id,
+        chainId: chains.ethereum.id,
+        contractAddressNormalized: '0x1abaea1f7c830bd89acc67ec4af516284b1bc33c',
+      },
+    },
+    update: {
+      standard: TokenStandard.ERC20,
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+      isActive: true,
+    },
+    create: {
+      assetId: assets.eurc.id,
+      chainId: chains.ethereum.id,
+      standard: TokenStandard.ERC20,
+      contractAddressRaw: '0x1aBaEA1f7C830bD89Acc67eC4af516284b1bC33c',
+      contractAddressNormalized: '0x1abaea1f7c830bd89acc67ec4af516284b1bc33c',
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+    },
+  });
+
+  const baseEurc = await prisma.assetNetwork.upsert({
+    where: {
+      assetId_chainId_contractAddressNormalized: {
+        assetId: assets.eurc.id,
+        chainId: chains.base.id,
+        contractAddressNormalized: '0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42',
+      },
+    },
+    update: {
+      standard: TokenStandard.ERC20,
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+      isActive: true,
+    },
+    create: {
+      assetId: assets.eurc.id,
+      chainId: chains.base.id,
+      standard: TokenStandard.ERC20,
+      contractAddressRaw: '0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42',
+      contractAddressNormalized: '0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42',
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+    },
+  });
+
+  const solanaEurc = await prisma.assetNetwork.upsert({
+    where: {
+      assetId_chainId_contractAddressNormalized: {
+        assetId: assets.eurc.id,
+        chainId: chains.solana.id,
+        contractAddressNormalized: 'HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr',
+      },
+    },
+    update: {
+      standard: TokenStandard.SPL,
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+      isActive: true,
+    },
+    create: {
+      assetId: assets.eurc.id,
+      chainId: chains.solana.id,
+      standard: TokenStandard.SPL,
+      contractAddressRaw: 'HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr',
+      contractAddressNormalized: 'HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr',
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+    },
+  });
+
+  const avalancheEurc = await prisma.assetNetwork.upsert({
+    where: {
+      assetId_chainId_contractAddressNormalized: {
+        assetId: assets.eurc.id,
+        chainId: chains.avalanche.id,
+        contractAddressNormalized: '0xc891eb4cbdeff6e073e859e987815ed1505c2acd',
+      },
+    },
+    update: {
+      standard: TokenStandard.ERC20,
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+      isActive: true,
+    },
+    create: {
+      assetId: assets.eurc.id,
+      chainId: chains.avalanche.id,
+      standard: TokenStandard.ERC20,
+      contractAddressRaw: '0xC891EB4cbdEFf6e073e859e987815Ed1505c2ACD',
+      contractAddressNormalized: '0xc891eb4cbdeff6e073e859e987815ed1505c2acd',
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+    },
+  });
+
+  const worldChainEurc = await prisma.assetNetwork.upsert({
+    where: {
+      assetId_chainId_contractAddressNormalized: {
+        assetId: assets.eurc.id,
+        chainId: chains.worldChain.id,
+        contractAddressNormalized: '0x1c60ba0a0ed1019e8eb035e6daf4155a5ce2380b',
+      },
+    },
+    update: {
+      standard: TokenStandard.ERC20,
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+      isActive: true,
+    },
+    create: {
+      assetId: assets.eurc.id,
+      chainId: chains.worldChain.id,
+      standard: TokenStandard.ERC20,
+      contractAddressRaw: '0x1C60ba0A0eD1019e8Eb035E6daF4155A5cE2380B',
+      contractAddressNormalized: '0x1c60ba0a0ed1019e8eb035e6daf4155a5ce2380b',
+      decimals: 6,
+      memoPolicy: MemoPolicy.NONE,
+    },
+  });
+
   return {
     'ethereum:usdc': ethereumUsdc,
     'tron:usdc': tronUsdc,
     'ethereum:eth': ethereumEth,
+    'base:eth': baseEth,
     'tron:trx': tronTrx,
     'solana:sol': solanaSol,
+    'bitcoin:btc': bitcoinBtc,
+    'bnb-smart-chain:bnb': bnbSmartChainBnb,
+    'hedera:hbar': hederaHbar,
+    'ton:ton': tonTon,
+    'sui:sui': suiSui,
     'solana:usdc': solanaUsdc,
     'base:usdc': baseUsdc,
     'bnb-smart-chain:usdc': bnbSmartChainUsdc,
+    'arbitrum:usdc': arbitrumUsdc,
+    'avalanche:usdc': avalancheUsdc,
+    'optimism:usdc': optimismUsdc,
+    'polygon:usdc': polygonUsdc,
+    'unichain:usdc': unichainUsdc,
+    'world-chain:usdc': worldChainUsdc,
+    'algorand:usdc': algorandUsdc,
+    'hedera:usdc': hederaUsdc,
+    'sui:usdc': suiUsdc,
+    'ethereum:usdt': ethereumUsdt,
+    'bnb-smart-chain:usdt': bnbSmartChainUsdt,
+    'polygon:usdt': polygonUsdt,
+    'solana:usdt': solanaUsdt,
+    'ton:usdt': tonUsdt,
+    'algorand:usdt': algorandUsdt,
+    'ethereum:eurc': ethereumEurc,
+    'base:eurc': baseEurc,
+    'solana:eurc': solanaEurc,
+    'avalanche:eurc': avalancheEurc,
+    'world-chain:eurc': worldChainEurc,
   };
 }
 

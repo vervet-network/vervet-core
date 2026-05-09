@@ -36,6 +36,41 @@ describe('NormalizationService', () => {
     expect(service.detectChainFamily('bnb-smart-chain')).toBe(ChainFamily.EVM);
   });
 
+  it('normalizes expanded EVM chain aliases to canonical slugs', () => {
+    expect(service.normalizeChain('Arbitrum One')).toBe('arbitrum');
+    expect(service.normalizeChain('OP Mainnet')).toBe('optimism');
+    expect(service.normalizeChain('Polygon PoS')).toBe('polygon');
+    expect(service.normalizeChain('Avalanche C-Chain')).toBe('avalanche');
+    expect(service.normalizeChain('World Chain')).toBe('world-chain');
+  });
+
+  it('normalizes non-EVM chain aliases to canonical slugs', () => {
+    expect(service.normalizeChain('Bitcoin Mainnet')).toBe('bitcoin');
+    expect(service.normalizeChain('BTC')).toBe('bitcoin');
+    expect(service.normalizeChain('TON Mainnet')).toBe('ton');
+    expect(service.normalizeChain('The Open Network')).toBe('ton');
+    expect(service.normalizeChain('Algorand Mainnet')).toBe('algorand');
+    expect(service.normalizeChain('Sui Mainnet')).toBe('sui');
+    expect(service.normalizeChain('Hedera Hashgraph')).toBe('hedera');
+  });
+
+  it('detects expanded EVM networks as EVM family networks', () => {
+    expect(service.detectChainFamily('arbitrum')).toBe(ChainFamily.EVM);
+    expect(service.detectChainFamily('optimism')).toBe(ChainFamily.EVM);
+    expect(service.detectChainFamily('polygon')).toBe(ChainFamily.EVM);
+    expect(service.detectChainFamily('avalanche')).toBe(ChainFamily.EVM);
+    expect(service.detectChainFamily('unichain')).toBe(ChainFamily.EVM);
+    expect(service.detectChainFamily('world-chain')).toBe(ChainFamily.EVM);
+  });
+
+  it('keeps non-EVM networks in the generic chain family', () => {
+    expect(service.detectChainFamily('bitcoin')).toBe(ChainFamily.OTHER);
+    expect(service.detectChainFamily('ton')).toBe(ChainFamily.OTHER);
+    expect(service.detectChainFamily('algorand')).toBe(ChainFamily.OTHER);
+    expect(service.detectChainFamily('sui')).toBe(ChainFamily.OTHER);
+    expect(service.detectChainFamily('hedera')).toBe(ChainFamily.OTHER);
+  });
+
   it('flags lookalike addresses when prefix and suffix match', () => {
     expect(
       service.addressLooksLikeReference(

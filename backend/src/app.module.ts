@@ -7,6 +7,7 @@ import { AttestationsModule } from './attestations/attestations.module';
 import { validateEnvironment } from './config/environment';
 import { DataFeedHealthModule } from './data-feed-health/data-feed-health.module';
 import { HealthModule } from './health/health.module';
+import { IntegrationsModule } from './integrations/integrations.module';
 import { OverviewModule } from './overview/overview.module';
 import { OperationsModule } from './operations/operations.module';
 import { PartnersModule } from './partners/partners.module';
@@ -29,6 +30,7 @@ import { WebhooksModule } from './webhooks/webhooks.module';
     AuthModule,
     PrismaModule,
     HealthModule,
+    IntegrationsModule,
     DataFeedHealthModule,
     OverviewModule,
     OperationsModule,

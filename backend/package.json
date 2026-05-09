@@ -28,6 +28,8 @@
     "test:e2e": "jest --config ./test/jest-e2e.json"
   },
   "dependencies": {
+    "@circle-fin/adapter-circle-wallets": "^1.2.9",
+    "@circle-fin/app-kit": "^1.5.0",
     "@nestjs/common": "^11.0.1",
     "@nestjs/config": "^4.0.3",
     "@nestjs/core": "^11.0.1",

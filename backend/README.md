@@ -104,6 +104,9 @@ DATABASE_APPLICATION_NAME="vervet-backend"
 - `POST /v1/attestations`
 - `POST /v1/resolution/resolve`
 - `POST /v1/resolution/verify`
+- `POST /v1/integrations/circle/pre-send-verification`
+- `POST /v1/integrations/circle/bridge-kit/transfers`
+- `POST /v1/integrations/circle/cctp/transfers`
 
 ## Admin Bootstrap Auth
 
@@ -247,6 +250,57 @@ Relevant environment variables:
 - `RESOLUTION_LOOKUP_ENUMERATION_MAX_IDENTIFIERS`
 - `RESOLUTION_REQUEST_RETENTION_MS`
 
+## Integration Adapters
+
+The core Vervet model remains chain and asset-network agnostic. Integration
+adapters sit on top of the same resolution APIs when an ecosystem needs a
+purpose-built workflow.
+
+Circle pre-send verification is available at:
+
+```http
+POST /v1/integrations/circle/pre-send-verification
+Authorization: Bearer <secret>
+Idempotency-Key: <client-generated-id>
+```
+
+The adapter verifies the destination through Vervet before a Circle CCTP or
+Bridge Kit USDC transfer is initiated. It checks that source and destination
+USDC corridors are enabled, then runs the existing transfer-verification flow
+against the destination chain and recipient.
+
+Bridge Kit transfer wrapping is available at:
+
+```http
+POST /v1/integrations/circle/bridge-kit/transfers
+Authorization: Bearer <secret>
+Idempotency-Key: <client-generated-id>
+```
+
+The wrapper runs Vervet pre-send verification first, maps Vervet chain slugs to
+Circle App Kit chain identifiers, and returns an SDK-ready `AppKit.bridge`
+transfer plan. `mode: "PREPARE"` only returns the plan. `mode: "ESTIMATE"` and
+`mode: "EXECUTE"` call Circle App Kit with the Circle Wallets adapter when the
+request includes Circle Wallets credentials; those credentials are used for the
+request only and are not stored.
+
+CCTP transfer planning is available at:
+
+```http
+POST /v1/integrations/circle/cctp/transfers
+Authorization: Bearer <secret>
+Idempotency-Key: <client-generated-id>
+```
+
+The CCTP wrapper runs Vervet pre-send verification, maps source and destination
+chains to Circle CCTP V2 domain identifiers, and returns an SDK/API-ready plan
+containing the verified recipient address, encoded EVM mint recipient when
+available, `TokenMessengerV2.depositForBurn` parameters, Iris fee/message API
+paths, and `MessageTransmitterV2.receiveMessage` parameters. The wrapper is
+USDC-only because Circle CCTP transfers native USDC. EURC remains supported by
+the generic Vervet verification layer, but it is verification-only for Circle
+transfer wrappers unless Circle exposes a compatible EURC transfer rail.
+
 ## Automated Worker
 
 The backend can process due webhook retries automatically inside the service process.
@@ -349,7 +403,9 @@ Sensitive write operations emit records into the `AuditLog` table, including:
 
 ## Notes
 
-- The first seeded corridors are Ethereum, Tron, Solana, Base, and BNB Smart Chain, with seeded USDC support on Ethereum, Tron, Solana, Base, and BNB Smart Chain.
+- Seeded chain metadata now covers the core product networks: Base, Ethereum, BNB Smart Chain, Polygon PoS, Solana, TON, Algorand, Sui, Hedera, and Bitcoin. Existing Circle ecosystem corridors remain enabled for Arbitrum, OP Mainnet, Avalanche C-Chain, Unichain, World Chain, and Tron.
+- Seeded assets include BTC, ETH, USDT, USDC, HBAR, TON, SOL, SUI, and BNB, plus existing EURC/TRX support.
+- Seeded corridors include native BTC, ETH, BNB, HBAR, TON, SOL, and SUI; USDC on Ethereum, Base, Arbitrum, OP Mainnet, Polygon PoS, Avalanche C-Chain, BNB Smart Chain, Tron, Solana, Unichain, World Chain, Algorand, Hedera, and Sui; USDT on Ethereum, BNB Smart Chain, Polygon PoS, Solana, TON, and Algorand; and EURC on Ethereum, Base, Avalanche C-Chain, Solana, and World Chain.
 
 ## Verification
 
