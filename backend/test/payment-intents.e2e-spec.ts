@@ -128,6 +128,12 @@ describe('Unified payment intent verification (e2e)', () => {
       verified: boolean;
       readyToSend: boolean;
       recommendation: string;
+      policyDecision: {
+        profile: string;
+        action: string;
+        matchedRules: string[];
+        requiresReview: boolean;
+      };
       verification: {
         verified: boolean;
         match: boolean;
@@ -144,6 +150,12 @@ describe('Unified payment intent verification (e2e)', () => {
         asset: string;
         amount: string;
         verified: boolean;
+        policyDecision: {
+          profile: string;
+          action: string;
+          matchedRules: string[];
+          requiresReview: boolean;
+        };
         signature: string;
       };
     }>(response.body as unknown);
@@ -161,6 +173,12 @@ describe('Unified payment intent verification (e2e)', () => {
         verified: true,
         readyToSend: true,
         recommendation: 'safe_to_send',
+        policyDecision: expect.objectContaining({
+          profile: 'STANDARD',
+          action: 'ALLOW',
+          matchedRules: ['standard.allow_verified_destination'],
+          requiresReview: false,
+        }) as unknown,
       }),
     );
     expect(payload.verification).toEqual(
@@ -179,6 +197,12 @@ describe('Unified payment intent verification (e2e)', () => {
         asset: 'USDC',
         amount: '5.00',
         verified: true,
+        policyDecision: {
+          profile: 'STANDARD',
+          action: 'ALLOW',
+          matchedRules: ['standard.allow_verified_destination'],
+          requiresReview: false,
+        },
       }),
     );
     expect(payload.receipt.receiptId).toMatch(/^vrcpt_/u);
@@ -208,6 +232,11 @@ describe('Unified payment intent verification (e2e)', () => {
       destinationChain: string;
       asset: string;
       verified: boolean;
+      policyDecision: {
+        profile: string;
+        action: string;
+        requiresReview: boolean;
+      };
     }>(receiptVerificationResponse.body as unknown);
 
     expect(receiptVerificationPayload).toEqual(
@@ -223,6 +252,11 @@ describe('Unified payment intent verification (e2e)', () => {
         destinationChain: 'base',
         asset: 'USDC',
         verified: true,
+        policyDecision: expect.objectContaining({
+          profile: 'STANDARD',
+          action: 'ALLOW',
+          requiresReview: false,
+        }) as unknown,
       }),
     );
 
@@ -256,6 +290,68 @@ describe('Unified payment intent verification (e2e)', () => {
     );
   });
 
+  it('blocks an unverified payment intent with the default policy profile', async () => {
+    const requester = await createRequesterPartner();
+
+    const response = await request(app.getHttpServer())
+      .post('/v1/payment-intents/verify')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .send({
+        intentType: 'GENERIC_TRANSFER',
+        recipientIdentifier: `missing-${createUniqueSuffix()}@wallet`,
+        chain: 'base',
+        asset: 'USDC',
+        destinationAddress: '0x4444444444444444444444444444444444440444',
+        amount: '750.00',
+      })
+      .expect(201);
+
+    const payload = readApiObject<{
+      verified: boolean;
+      readyToSend: boolean;
+      riskLevel: string;
+      recommendation: string;
+      policyDecision: {
+        profile: string;
+        action: string;
+        matchedRules: string[];
+        reason: string;
+        requiresReview: boolean;
+      };
+      receipt: {
+        policyDecision: {
+          profile: string;
+          action: string;
+          matchedRules: string[];
+          requiresReview: boolean;
+        };
+      };
+    }>(response.body as unknown);
+
+    expect(payload).toEqual(
+      expect.objectContaining({
+        verified: false,
+        readyToSend: false,
+        riskLevel: 'HIGH',
+        recommendation: 'recipient_not_found',
+        policyDecision: {
+          profile: 'STANDARD',
+          action: 'BLOCK',
+          matchedRules: ['standard.block_unverified_or_high_risk'],
+          reason:
+            'The destination is not verified as safe for this recipient, asset, and network.',
+          requiresReview: false,
+        },
+      }),
+    );
+    expect(payload.receipt.policyDecision).toEqual({
+      profile: 'STANDARD',
+      action: 'BLOCK',
+      matchedRules: ['standard.block_unverified_or_high_risk'],
+      requiresReview: false,
+    });
+  });
+
   it('verifies an x402 payment intent through the unified endpoint', async () => {
     const requester = await createRequesterPartner();
     const network = await ensureUsdcCorridor({
@@ -279,6 +375,7 @@ describe('Unified payment intent verification (e2e)', () => {
       .send({
         intentType: 'X402_PAYMENT',
         recipientIdentifier,
+        policyProfile: 'AGENT_SAFE',
         paymentRequirements: {
           scheme: 'exact',
           network: 'eip155:8453',
@@ -298,6 +395,11 @@ describe('Unified payment intent verification (e2e)', () => {
       destinationAddress: string;
       readyToSend: boolean;
       recommendation: string;
+      policyDecision: {
+        profile: string;
+        action: string;
+        matchedRules: string[];
+      };
       source: {
         response: {
           x402: {
@@ -320,6 +422,11 @@ describe('Unified payment intent verification (e2e)', () => {
         destinationAddress,
         readyToSend: true,
         recommendation: 'accept_x402_payment',
+        policyDecision: expect.objectContaining({
+          profile: 'AGENT_SAFE',
+          action: 'ALLOW',
+          matchedRules: ['agent_safe.allow_verified_low_risk_destination'],
+        }) as unknown,
       }),
     );
     expect(payload.source.response.x402.nextAction).toBe(
@@ -363,6 +470,7 @@ describe('Unified payment intent verification (e2e)', () => {
         intentType: 'CIRCLE_TRANSFER',
         circleProduct: 'BRIDGE_KIT',
         recipientIdentifier,
+        policyProfile: 'STRICT',
         sourceChain: sourceNetwork.chain.slug,
         destinationChain: destinationNetwork.chain.slug,
         asset: 'USDC',
@@ -379,6 +487,11 @@ describe('Unified payment intent verification (e2e)', () => {
       destinationAddress: string;
       readyToSend: boolean;
       recommendation: string;
+      policyDecision: {
+        profile: string;
+        action: string;
+        matchedRules: string[];
+      };
       source: {
         response: {
           product: string;
@@ -401,6 +514,11 @@ describe('Unified payment intent verification (e2e)', () => {
         destinationAddress,
         readyToSend: true,
         recommendation: 'initiate_circle_transfer',
+        policyDecision: expect.objectContaining({
+          profile: 'STRICT',
+          action: 'ALLOW',
+          matchedRules: ['strict.allow_low_risk_verified_destination'],
+        }) as unknown,
       }),
     );
     expect(payload.source.response).toEqual(

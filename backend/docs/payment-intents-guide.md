@@ -27,6 +27,7 @@ Supported intent types:
   "asset": "USDC",
   "destinationAddress": "0x1111111111111111111111111111111111111111",
   "amount": "5.00",
+  "policyProfile": "STANDARD",
   "clientReference": "payment-001"
 }
 ```
@@ -37,6 +38,7 @@ Supported intent types:
 {
   "intentType": "X402_PAYMENT",
   "recipientIdentifier": "merchant@example",
+  "policyProfile": "AGENT_SAFE",
   "paymentRequirements": {
     "scheme": "exact",
     "network": "eip155:8453",
@@ -56,6 +58,7 @@ Supported intent types:
   "intentType": "CIRCLE_TRANSFER",
   "circleProduct": "BRIDGE_KIT",
   "recipientIdentifier": "merchant@example",
+  "policyProfile": "STRICT",
   "sourceChain": "ethereum",
   "destinationChain": "base",
   "asset": "USDC",
@@ -72,12 +75,36 @@ The unified response includes:
 - `destinationChain`, `asset`, `destinationAddress`, and optional amount
 - `verified` and `readyToSend`
 - Vervet risk fields: `riskLevel`, `flags`, and `recommendation`
+- `policyDecision` with `ALLOW`, `REVIEW`, or `BLOCK`
 - a signed `receipt` with hashed recipient/address fields for downstream audit
 - rail-specific detail under `source.response`
 
 `readyToSend: true` means the payment destination matched the intended
 recipient under the selected rail. A false value means the caller should block,
 refresh, or review the payment intent before funds move.
+
+`policyDecision.action` is the enforcement decision customers should use before
+funds move. The supported profiles are:
+
+- `STANDARD`: allows verified destinations, reviews manual-review signals, and
+  blocks unverified or high-risk destinations.
+- `STRICT`: only allows verified, ready, low-risk destinations with no flags.
+- `AGENT_SAFE`: designed for automated/x402 agent payments; x402 payments are
+  blocked unless the destination is verified, ready, low-risk, and unflagged.
+
+Example decision:
+
+```json
+{
+  "policyDecision": {
+    "profile": "AGENT_SAFE",
+    "action": "ALLOW",
+    "matchedRules": ["agent_safe.allow_verified_low_risk_destination"],
+    "reason": "Agent-safe policy allows this payment because the destination is verified, ready, low-risk, and unflagged.",
+    "requiresReview": false
+  }
+}
+```
 
 ## Verification Receipt
 
@@ -101,6 +128,12 @@ Every unified payment intent response includes a short-lived signed receipt:
   "verified": true,
   "riskLevel": "LOW",
   "recommendation": "accept_x402_payment",
+  "policyDecision": {
+    "profile": "AGENT_SAFE",
+    "action": "ALLOW",
+    "matchedRules": ["agent_safe.allow_verified_low_risk_destination"],
+    "requiresReview": false
+  },
   "signature": "v1=..."
 }
 ```
@@ -138,6 +171,12 @@ Authorization: Bearer <secret>
     "verified": true,
     "riskLevel": "LOW",
     "recommendation": "accept_x402_payment",
+    "policyDecision": {
+      "profile": "AGENT_SAFE",
+      "action": "ALLOW",
+      "matchedRules": ["agent_safe.allow_verified_low_risk_destination"],
+      "requiresReview": false
+    },
     "signature": "v1=..."
   }
 }

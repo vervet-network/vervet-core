@@ -6,6 +6,7 @@ import {
   MaxLength,
 } from 'class-validator';
 import { circleTransferProducts } from '../../integrations/circle/dto/pre-send-verification.dto';
+import { paymentPolicyProfiles } from '../payment-intent-policy.types';
 
 export const paymentIntentTypes = [
   'GENERIC_TRANSFER',
@@ -62,6 +63,10 @@ export class VerifyPaymentIntentDto {
   @IsString()
   @MaxLength(120)
   clientReference?: string;
+
+  @IsOptional()
+  @IsIn(paymentPolicyProfiles)
+  policyProfile?: (typeof paymentPolicyProfiles)[number];
 
   @IsOptional()
   @IsIn(circleTransferProducts)

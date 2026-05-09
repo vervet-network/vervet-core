@@ -278,13 +278,22 @@ question before funds move: is this payment destination safe for the intended
 recipient, chain, and asset?
 
 Responses include a short-lived signed verification receipt with hashed partner,
-recipient, and destination fields for downstream audit/support records.
+recipient, destination, and policy-decision fields for downstream audit/support
+records.
 
 Supported `intentType` values:
 
 - `GENERIC_TRANSFER`
 - `X402_PAYMENT`
 - `CIRCLE_TRANSFER`
+
+Optional `policyProfile` values:
+
+- `STANDARD` - allow verified destinations, review manual-review signals, block
+  unverified or high-risk destinations.
+- `STRICT` - only allow verified, ready, low-risk, unflagged destinations.
+- `AGENT_SAFE` - optimized for automated and x402 agent payments; blocks x402
+  payments unless the recipient wallet is verified, low-risk, and unflagged.
 
 Partner-facing instructions live in
 [docs/payment-intents-guide.md](docs/payment-intents-guide.md).

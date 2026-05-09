@@ -25,6 +25,12 @@ import {
   type PaymentIntentType,
   VerifyPaymentIntentDto,
 } from './dto/verify-payment-intent.dto';
+import {
+  paymentPolicyProfiles,
+  type PaymentIntentPolicyDecision,
+  type PaymentPolicyProfile,
+} from './payment-intent-policy.types';
+import { PaymentIntentPolicyService } from './payment-intent-policy.service';
 
 type PaymentRail = 'GENERIC' | 'X402' | 'CIRCLE';
 
@@ -50,6 +56,7 @@ export interface PaymentIntentVerificationResponse {
   recommendation: string;
   riskLevel: string;
   flags: string[];
+  policyDecision: PaymentIntentPolicyDecision;
   verification: VerifyResponse;
   receipt: VerificationReceipt;
   source: PaymentIntentSource;
@@ -67,6 +74,7 @@ export class PaymentIntentsService {
     private readonly circleIntegrationService: CircleIntegrationService,
     private readonly x402PaymentVerificationService: X402PaymentVerificationService,
     private readonly verificationReceiptsService: VerificationReceiptsService,
+    private readonly paymentIntentPolicyService: PaymentIntentPolicyService,
   ) {}
 
   async verifyPaymentIntent(
@@ -144,6 +152,7 @@ export class PaymentIntentsService {
         ) ?? null,
       ready: verification.verified,
       recommendation: verification.recommendation,
+      policyProfile: this.resolvePolicyProfile(dto),
       verification,
       partnerId: context.authenticatedPartner.partnerId,
       source: {
@@ -230,6 +239,7 @@ export class PaymentIntentsService {
       dto.intentType,
       dto.recipientIdentifier,
       context.authenticatedPartner.partnerId,
+      this.resolvePolicyProfile(dto),
       x402Response,
     );
   }
@@ -291,6 +301,7 @@ export class PaymentIntentsService {
       dto.intentType,
       dto.recipientIdentifier,
       context.authenticatedPartner.partnerId,
+      this.resolvePolicyProfile(dto),
       destinationAddress,
       circleResponse,
     );
@@ -300,6 +311,7 @@ export class PaymentIntentsService {
     intentType: PaymentIntentType,
     recipientIdentifier: string,
     partnerId: string,
+    policyProfile: PaymentPolicyProfile,
     sourceResponse: X402PaymentVerificationResponse,
   ): PaymentIntentVerificationResponse {
     return this.buildResponse({
@@ -314,6 +326,7 @@ export class PaymentIntentsService {
       clientReference: sourceResponse.clientReference,
       ready: sourceResponse.readyToAcceptPayment,
       recommendation: sourceResponse.recommendation,
+      policyProfile,
       verification: sourceResponse.verification,
       partnerId,
       source: {
@@ -327,6 +340,7 @@ export class PaymentIntentsService {
     intentType: PaymentIntentType,
     recipientIdentifier: string,
     partnerId: string,
+    policyProfile: PaymentPolicyProfile,
     destinationAddress: string,
     sourceResponse: CirclePreSendVerificationResponse,
   ): PaymentIntentVerificationResponse {
@@ -342,6 +356,7 @@ export class PaymentIntentsService {
       clientReference: sourceResponse.clientReference,
       ready: sourceResponse.readyToInitiate,
       recommendation: sourceResponse.recommendation,
+      policyProfile,
       verification: sourceResponse.verification,
       partnerId,
       source: {
@@ -363,10 +378,20 @@ export class PaymentIntentsService {
     clientReference: string | null;
     ready: boolean;
     recommendation: string;
+    policyProfile: PaymentPolicyProfile;
     verification: VerifyResponse;
     partnerId: string;
     source: PaymentIntentSource;
   }): PaymentIntentVerificationResponse {
+    const policyDecision = this.paymentIntentPolicyService.evaluate({
+      profile: params.policyProfile,
+      paymentRail: params.paymentRail,
+      verified: params.verification.verified,
+      readyToSend: params.ready,
+      riskLevel: params.verification.riskLevel,
+      recommendation: params.recommendation,
+      flags: params.verification.flags,
+    });
     const receipt = this.verificationReceiptsService.issueReceipt({
       partnerId: params.partnerId,
       verificationType: 'PAYMENT_INTENT',
@@ -382,6 +407,12 @@ export class PaymentIntentsService {
       verified: params.verification.verified,
       riskLevel: params.verification.riskLevel,
       recommendation: params.recommendation,
+      policyDecision: {
+        profile: policyDecision.profile,
+        action: policyDecision.action,
+        matchedRules: policyDecision.matchedRules,
+        requiresReview: policyDecision.requiresReview,
+      },
     });
 
     return {
@@ -401,6 +432,7 @@ export class PaymentIntentsService {
       recommendation: params.recommendation,
       riskLevel: params.verification.riskLevel,
       flags: params.verification.flags,
+      policyDecision,
       verification: params.verification,
       receipt,
       source: params.source,
@@ -418,6 +450,28 @@ export class PaymentIntentsService {
     }
 
     return value as CircleTransferProduct;
+  }
+
+  private resolvePolicyProfile(
+    dto: VerifyPaymentIntentDto,
+  ): PaymentPolicyProfile {
+    const policyProfile =
+      dto.policyProfile ??
+      this.resolveOptionalString(
+        'policyProfile',
+        this.intentRecord(dto).policyProfile,
+      ) ??
+      'STANDARD';
+
+    if (
+      !paymentPolicyProfiles.includes(policyProfile as PaymentPolicyProfile)
+    ) {
+      throw new BadRequestException(
+        `policyProfile must be one of: ${paymentPolicyProfiles.join(', ')}.`,
+      );
+    }
+
+    return policyProfile as PaymentPolicyProfile;
   }
 
   private intentRecord(dto: VerifyPaymentIntentDto): Record<string, unknown> {

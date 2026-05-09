@@ -7,6 +7,7 @@ import { X402IntegrationModule } from '../integrations/x402/x402-integration.mod
 import { PartnersModule } from '../partners/partners.module';
 import { ResolutionModule } from '../resolution/resolution.module';
 import { PaymentIntentsController } from './payment-intents.controller';
+import { PaymentIntentPolicyService } from './payment-intent-policy.service';
 import { PaymentIntentsService } from './payment-intents.service';
 
 @Module({
@@ -20,6 +21,6 @@ import { PaymentIntentsService } from './payment-intents.service';
     X402IntegrationModule,
   ],
   controllers: [PaymentIntentsController],
-  providers: [PaymentIntentsService],
+  providers: [PaymentIntentsService, PaymentIntentPolicyService],
 })
 export class PaymentIntentsModule {}

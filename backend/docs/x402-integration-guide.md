@@ -42,6 +42,11 @@ The response includes a signed `receipt` that hashes the recipient and `payTo`
 wallet. Agents and agent platforms can attach the receipt to their payment logs
 without storing raw destination data in every downstream system.
 
+Agent platforms that want an enforceable `ALLOW`/`BLOCK` decision can also call
+the unified payment intent route with `intentType: "X402_PAYMENT"` and
+`policyProfile: "AGENT_SAFE"`. That route returns the same x402 verification
+under `source.response` plus a top-level `policyDecision`.
+
 ## Payment Recipient Verification
 
 ```http

@@ -3,6 +3,13 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { EnvironmentVariables } from '../../config/environment';
 
+interface VerificationReceiptPolicyDecision {
+  profile: string;
+  action: string;
+  matchedRules: string[];
+  requiresReview: boolean;
+}
+
 export interface VerificationReceiptInput {
   partnerId: string;
   verificationType: string;
@@ -18,6 +25,7 @@ export interface VerificationReceiptInput {
   verified: boolean;
   riskLevel: string;
   recommendation: string;
+  policyDecision?: VerificationReceiptPolicyDecision | null;
 }
 
 export interface VerificationReceipt {
@@ -39,6 +47,7 @@ export interface VerificationReceipt {
   verified: boolean;
   riskLevel: string;
   recommendation: string;
+  policyDecision?: VerificationReceiptPolicyDecision | null;
   signature: string;
 }
 
@@ -58,6 +67,7 @@ export interface VerificationReceiptValidationResult {
   verified: boolean | null;
   riskLevel: string | null;
   recommendation: string | null;
+  policyDecision: VerificationReceiptPolicyDecision | null;
 }
 
 @Injectable()
@@ -72,7 +82,7 @@ export class VerificationReceiptsService {
       issuedAt.getTime() +
         this.configService.get('VERIFICATION_RECEIPT_TTL_MS', { infer: true }),
     );
-    const unsignedReceipt = {
+    const unsignedReceipt: Omit<VerificationReceipt, 'signature'> = {
       receiptId: `vrcpt_${randomUUID()}`,
       version: 1 as const,
       issuedAt: issuedAt.toISOString(),
@@ -92,6 +102,10 @@ export class VerificationReceiptsService {
       riskLevel: input.riskLevel,
       recommendation: input.recommendation,
     };
+
+    if (input.policyDecision !== undefined) {
+      unsignedReceipt.policyDecision = input.policyDecision;
+    }
 
     return {
       ...unsignedReceipt,
@@ -133,6 +147,7 @@ export class VerificationReceiptsService {
       verified: receipt.verified,
       riskLevel: receipt.riskLevel,
       recommendation: receipt.recommendation,
+      policyDecision: receipt.policyDecision ?? null,
     };
   }
 
@@ -155,6 +170,7 @@ export class VerificationReceiptsService {
       verified: null,
       riskLevel: null,
       recommendation: null,
+      policyDecision: null,
     };
   }
 
@@ -164,7 +180,32 @@ export class VerificationReceiptsService {
     }
 
     const record = value as Record<string, unknown>;
-    const receipt = {
+    const hasPolicyDecision = Object.prototype.hasOwnProperty.call(
+      record,
+      'policyDecision',
+    );
+    const receipt: {
+      receiptId: string | null;
+      version: unknown;
+      issuedAt: string | null;
+      expiresAt: string | null;
+      verificationType: string | null;
+      intentType: string | null;
+      paymentRail: string | null;
+      partnerIdHash: string | null;
+      recipientIdentifierHash: string | null;
+      destinationAddressHash: string | null;
+      sourceChain: string | null;
+      destinationChain: string | null;
+      asset: string | null;
+      amount: string | null;
+      clientReference: string | null;
+      verified: boolean | null;
+      riskLevel: string | null;
+      recommendation: string | null;
+      policyDecision?: VerificationReceiptPolicyDecision | null;
+      signature: string | null;
+    } = {
       receiptId: this.readString(record.receiptId),
       version: record.version,
       issuedAt: this.readString(record.issuedAt),
@@ -191,6 +232,10 @@ export class VerificationReceiptsService {
       recommendation: this.readString(record.recommendation),
       signature: this.readString(record.signature),
     };
+
+    if (hasPolicyDecision) {
+      receipt.policyDecision = this.readPolicyDecision(record.policyDecision);
+    }
 
     if (
       !receipt.receiptId ||
@@ -222,6 +267,47 @@ export class VerificationReceiptsService {
     }
 
     return value.length > 0 ? value : null;
+  }
+
+  private readPolicyDecision(
+    value: unknown,
+  ): VerificationReceiptPolicyDecision | null {
+    if (value === undefined || value === null) {
+      return null;
+    }
+
+    if (typeof value !== 'object' || Array.isArray(value)) {
+      return null;
+    }
+
+    const record = value as Record<string, unknown>;
+    const profile = this.readString(record.profile);
+    const action = this.readString(record.action);
+    const matchedRules = Array.isArray(record.matchedRules)
+      ? record.matchedRules.filter(
+          (rule): rule is string =>
+            typeof rule === 'string' && rule.trim().length > 0,
+        )
+      : null;
+    const requiresReview =
+      typeof record.requiresReview === 'boolean' ? record.requiresReview : null;
+
+    if (
+      !profile ||
+      !action ||
+      !matchedRules ||
+      matchedRules.length === 0 ||
+      requiresReview === null
+    ) {
+      return null;
+    }
+
+    return {
+      profile,
+      action,
+      matchedRules,
+      requiresReview,
+    };
   }
 
   private signaturesMatch(left: string, right: string) {
