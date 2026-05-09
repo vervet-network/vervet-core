@@ -1,0 +1,96 @@
+import {
+  IsIn,
+  IsObject,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
+import { circleTransferProducts } from '../../integrations/circle/dto/pre-send-verification.dto';
+
+export const paymentIntentTypes = [
+  'GENERIC_TRANSFER',
+  'X402_PAYMENT',
+  'CIRCLE_TRANSFER',
+] as const;
+
+export type PaymentIntentType = (typeof paymentIntentTypes)[number];
+
+export class VerifyPaymentIntentDto {
+  @IsIn(paymentIntentTypes)
+  intentType!: PaymentIntentType;
+
+  @IsString()
+  @MaxLength(128)
+  recipientIdentifier!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  chain?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  sourceChain?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  destinationChain?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  asset?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  destinationAddress?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  payTo?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  amount?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  clientReference?: string;
+
+  @IsOptional()
+  @IsIn(circleTransferProducts)
+  circleProduct?: (typeof circleTransferProducts)[number];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  x402Scheme?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  x402Network?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  resource?: string;
+
+  @IsOptional()
+  @IsObject()
+  paymentRequirements?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsObject()
+  paymentPayload?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsObject()
+  intent?: Record<string, unknown>;
+}

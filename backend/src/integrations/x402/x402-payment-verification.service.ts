@@ -2,6 +2,10 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import type { AuthenticatedPartner } from '../../auth/authenticated-partner.interface';
 import { NormalizationService } from '../../common/normalization/normalization.service';
 import {
+  VerificationReceiptsService,
+  type VerificationReceipt,
+} from '../../common/verification-receipts/verification-receipts.service';
+import {
   ResolutionService,
   type VerifyResponse,
 } from '../../resolution/resolution.service';
@@ -28,6 +32,7 @@ export interface X402PaymentVerificationResponse {
   readyToAcceptPayment: boolean;
   recommendation: string;
   verification: VerifyResponse;
+  receipt: VerificationReceipt;
   x402: {
     networkMapping: X402NetworkMapping | null;
     paymentRequirement: {
@@ -49,6 +54,7 @@ export class X402PaymentVerificationService {
   constructor(
     private readonly normalizationService: NormalizationService,
     private readonly resolutionService: ResolutionService,
+    private readonly verificationReceiptsService: VerificationReceiptsService,
   ) {}
 
   async verifyPaymentRecipient(
@@ -91,6 +97,25 @@ export class X402PaymentVerificationService {
     const readyToAcceptPayment = verification.verified;
     const normalizedNetwork = normalizeX402Network(network);
     const networkMapping = resolveX402Network(normalizedNetwork);
+    const recommendation = readyToAcceptPayment
+      ? 'accept_x402_payment'
+      : verification.recommendation;
+    const receipt = this.verificationReceiptsService.issueReceipt({
+      partnerId: context.authenticatedPartner.partnerId,
+      verificationType: 'PAYMENT_RECIPIENT',
+      intentType: 'X402_PAYMENT',
+      paymentRail: 'X402',
+      recipientIdentifier: dto.recipientIdentifier,
+      sourceChain: null,
+      destinationChain: chain,
+      asset,
+      destinationAddress: payTo,
+      amount,
+      clientReference: dto.clientReference?.trim() || null,
+      verified: verification.verified,
+      riskLevel: verification.riskLevel,
+      recommendation,
+    });
 
     return {
       integration: 'X402',
@@ -105,10 +130,9 @@ export class X402PaymentVerificationService {
       resource,
       clientReference: dto.clientReference?.trim() || null,
       readyToAcceptPayment,
-      recommendation: readyToAcceptPayment
-        ? 'accept_x402_payment'
-        : verification.recommendation,
+      recommendation,
       verification,
+      receipt,
       x402: {
         networkMapping,
         paymentRequirement: {

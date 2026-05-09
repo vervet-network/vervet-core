@@ -102,6 +102,8 @@ DATABASE_APPLICATION_NAME="vervet-backend"
 - `DELETE /v1/webhooks/:endpointId`
 - `POST /v1/webhooks/deliveries/process`
 - `POST /v1/attestations`
+- `POST /v1/payment-intents/verify`
+- `POST /v1/verification-receipts/verify`
 - `POST /v1/resolution/resolve`
 - `POST /v1/resolution/verify`
 - `POST /v1/integrations/circle/pre-send-verification`
@@ -258,6 +260,44 @@ Relevant environment variables:
 - `RESOLUTION_LOOKUP_ENUMERATION_WINDOW_MS`
 - `RESOLUTION_LOOKUP_ENUMERATION_MAX_IDENTIFIERS`
 - `RESOLUTION_REQUEST_RETENTION_MS`
+
+## Payment Intent Verification
+
+Unified payment intent verification is available at:
+
+```http
+POST /v1/payment-intents/verify
+Authorization: Bearer <secret>
+Idempotency-Key: <client-generated-id>
+```
+
+This endpoint normalizes generic transfer, x402, and Circle transfer intents
+into one verification response. It is a convenience layer over the same Vervet
+verification engine and rail-specific adapters, so customers can ask one
+question before funds move: is this payment destination safe for the intended
+recipient, chain, and asset?
+
+Responses include a short-lived signed verification receipt with hashed partner,
+recipient, and destination fields for downstream audit/support records.
+
+Supported `intentType` values:
+
+- `GENERIC_TRANSFER`
+- `X402_PAYMENT`
+- `CIRCLE_TRANSFER`
+
+Partner-facing instructions live in
+[docs/payment-intents-guide.md](docs/payment-intents-guide.md).
+
+Verification receipts can be checked later with:
+
+```http
+POST /v1/verification-receipts/verify
+Authorization: Bearer <secret>
+```
+
+This validates the receipt signature and expiry without re-running the original
+payment verification.
 
 ## Integration Adapters
 

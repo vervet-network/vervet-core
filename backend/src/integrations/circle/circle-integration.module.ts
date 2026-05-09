@@ -35,5 +35,6 @@ import { CircleWalletsService } from './circle-wallets.service';
     CircleAnalyticsService,
     CircleIntegrationEventsService,
   ],
+  exports: [CircleIntegrationService],
 })
 export class CircleIntegrationModule {}

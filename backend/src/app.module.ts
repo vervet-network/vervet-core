@@ -10,11 +10,13 @@ import { HealthModule } from './health/health.module';
 import { IntegrationsModule } from './integrations/integrations.module';
 import { OverviewModule } from './overview/overview.module';
 import { OperationsModule } from './operations/operations.module';
+import { PaymentIntentsModule } from './payment-intents/payment-intents.module';
 import { PartnersModule } from './partners/partners.module';
 import { PlatformsModule } from './platforms/platforms.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { RecipientsModule } from './recipients/recipients.module';
 import { ResolutionModule } from './resolution/resolution.module';
+import { VerificationReceiptsModule } from './common/verification-receipts/verification-receipts.module';
 import { DestinationsModule } from './destinations/destinations.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
 
@@ -34,6 +36,7 @@ import { WebhooksModule } from './webhooks/webhooks.module';
     DataFeedHealthModule,
     OverviewModule,
     OperationsModule,
+    PaymentIntentsModule,
     PlatformsModule,
     PartnersModule,
     RecipientsModule,
@@ -41,6 +44,7 @@ import { WebhooksModule } from './webhooks/webhooks.module';
     WebhooksModule,
     AttestationsModule,
     ResolutionModule,
+    VerificationReceiptsModule,
   ],
 })
 export class AppModule {}

@@ -38,6 +38,10 @@ Agents should proceed only when `readyToAcceptPayment: true` and
 `recommendation: "accept_x402_payment"` are returned. A mismatch means the agent
 should refuse payment or request a fresh payment requirement.
 
+The response includes a signed `receipt` that hashes the recipient and `payTo`
+wallet. Agents and agent platforms can attach the receipt to their payment logs
+without storing raw destination data in every downstream system.
+
 ## Payment Recipient Verification
 
 ```http

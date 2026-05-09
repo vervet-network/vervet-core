@@ -150,6 +150,19 @@ describe('x402 integration adapter (e2e)', () => {
         match: boolean;
         recommendation: string;
       };
+      receipt: {
+        receiptId: string;
+        version: number;
+        verificationType: string;
+        intentType: string;
+        paymentRail: string;
+        recipientIdentifierHash: string;
+        destinationAddressHash: string;
+        destinationChain: string;
+        asset: string;
+        verified: boolean;
+        signature: string;
+      };
       x402: {
         networkMapping: {
           chainSlug: string;
@@ -190,6 +203,23 @@ describe('x402 integration adapter (e2e)', () => {
         recommendation: 'safe_to_send',
       }),
     );
+    expect(payload.receipt).toEqual(
+      expect.objectContaining({
+        version: 1,
+        verificationType: 'PAYMENT_RECIPIENT',
+        intentType: 'X402_PAYMENT',
+        paymentRail: 'X402',
+        destinationChain: 'base',
+        asset: 'USDC',
+        verified: true,
+      }),
+    );
+    expect(payload.receipt.receiptId).toMatch(/^vrcpt_/u);
+    expect(payload.receipt.signature).toMatch(/^v1=[a-f0-9]{64}$/u);
+    expect(payload.receipt.recipientIdentifierHash).not.toBe(
+      recipientIdentifier,
+    );
+    expect(payload.receipt.destinationAddressHash).not.toBe(destinationAddress);
     expect(payload.x402.networkMapping).toEqual(
       expect.objectContaining({
         chainSlug: 'base',
@@ -253,6 +283,10 @@ describe('x402 integration adapter (e2e)', () => {
         verified: boolean;
         match: boolean;
       };
+      receipt: {
+        receiptId: string;
+        signature: string;
+      };
     }>(response.body as unknown);
 
     expect(payload).toEqual(
@@ -268,6 +302,8 @@ describe('x402 integration adapter (e2e)', () => {
         match: true,
       }),
     );
+    expect(payload.receipt.receiptId).toMatch(/^vrcpt_/u);
+    expect(payload.receipt.signature).toMatch(/^v1=[a-f0-9]{64}$/u);
     expect(payload.x402.nextAction).toBe('verify_or_settle_payment_payload');
   });
 
