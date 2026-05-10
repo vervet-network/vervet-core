@@ -4,6 +4,6 @@ import { EncryptedSubmissionService } from './encrypted-submission.service';
 
 @Module({
   providers: [EncryptedSubmissionKmsService, EncryptedSubmissionService],
-  exports: [EncryptedSubmissionService],
+  exports: [EncryptedSubmissionKmsService, EncryptedSubmissionService],
 })
 export class EncryptedSubmissionModule {}

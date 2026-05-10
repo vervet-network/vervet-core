@@ -53,6 +53,12 @@ export class CircleIntegrationService {
     context: {
       authenticatedPartner: AuthenticatedPartner;
       idempotencyKey: string | null;
+      usageSource?: {
+        productArea: 'PAYMENT_INTENT' | 'INTEGRATION';
+        paymentRail?: 'GENERIC' | 'X402' | 'CIRCLE';
+        integration?: 'X402' | 'CIRCLE';
+        intentType?: string;
+      };
     },
     options: {
       recordEvent?: boolean;
@@ -117,7 +123,15 @@ export class CircleIntegrationService {
         asset,
         address: destinationAddress,
       },
-      context,
+      {
+        ...context,
+        usageSource: context.usageSource ?? {
+          productArea: 'INTEGRATION',
+          paymentRail: 'CIRCLE',
+          integration: 'CIRCLE',
+          intentType: product,
+        },
+      },
     );
 
     const response: CirclePreSendVerificationResponse = {
@@ -180,6 +194,12 @@ export class CircleIntegrationService {
     context: {
       authenticatedPartner: AuthenticatedPartner;
       idempotencyKey: string | null;
+      usageSource?: {
+        productArea: 'PAYMENT_INTENT' | 'INTEGRATION';
+        paymentRail?: 'GENERIC' | 'X402' | 'CIRCLE';
+        integration?: 'X402' | 'CIRCLE';
+        intentType?: string;
+      };
     },
   ) {
     const loadEncryptedSubmissionPolicy =
@@ -210,7 +230,15 @@ export class CircleIntegrationService {
         asset,
         address: destinationAddress,
       },
-      context,
+      {
+        ...context,
+        usageSource: context.usageSource ?? {
+          productArea: 'INTEGRATION',
+          paymentRail: 'CIRCLE',
+          integration: 'CIRCLE',
+          intentType: 'CIRCLE_USDC_DESTINATION',
+        },
+      },
     );
 
     return {

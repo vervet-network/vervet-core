@@ -238,6 +238,20 @@ describe('x402 integration adapter (e2e)', () => {
       resource: 'https://merchant.example/api/premium',
     });
     expect(payload.x402.nextAction).toBe('verify_or_settle_payment_payload');
+
+    const usageSourceLog =
+      await prismaClient.resolutionRequest.findFirstOrThrow({
+        where: {
+          requesterPartnerId: requester.partnerId,
+        },
+        orderBy: {
+          requestedAt: 'desc',
+        },
+      });
+    expect(usageSourceLog.sourceProductArea).toBe('INTEGRATION');
+    expect(usageSourceLog.sourcePaymentRail).toBe('X402');
+    expect(usageSourceLog.sourceIntegration).toBe('X402');
+    expect(usageSourceLog.sourceIntentType).toBe('X402_PAYMENT');
   });
 
   it('accepts encrypted x402 recipient and payment requirement payloads', async () => {

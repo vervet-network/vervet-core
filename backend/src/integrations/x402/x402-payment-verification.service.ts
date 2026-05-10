@@ -68,6 +68,12 @@ export class X402PaymentVerificationService {
     context: {
       authenticatedPartner: AuthenticatedPartner;
       idempotencyKey: string | null;
+      usageSource?: {
+        productArea: 'PAYMENT_INTENT' | 'INTEGRATION';
+        paymentRail?: 'GENERIC' | 'X402' | 'CIRCLE';
+        integration?: 'X402' | 'CIRCLE';
+        intentType?: string;
+      };
     },
   ): Promise<X402PaymentVerificationResponse> {
     const loadEncryptedSubmissionPolicy =
@@ -125,7 +131,15 @@ export class X402PaymentVerificationService {
         asset,
         address: payTo,
       },
-      context,
+      {
+        ...context,
+        usageSource: context.usageSource ?? {
+          productArea: 'INTEGRATION',
+          paymentRail: 'X402',
+          integration: 'X402',
+          intentType: 'X402_PAYMENT',
+        },
+      },
     );
     const readyToAcceptPayment = verification.verified;
     const normalizedNetwork = normalizeX402Network(network);

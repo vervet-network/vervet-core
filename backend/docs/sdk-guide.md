@@ -28,6 +28,33 @@ can plug in their own key-management flow. Enterprise BYOK envelopes include
 `encryptedDataKey` and optional `kmsEncryptionContext`; Vervet decrypts the data
 key through the partner's configured AWS KMS customer key.
 
+The SDK also includes envelope builders:
+
+```ts
+import {
+  createByokEncryptedField,
+  createByokEncryptedJsonField,
+} from '@vervet-network/sdk';
+
+const recipientIdentifierEncrypted = await createByokEncryptedField(
+  'merchant@example',
+  {
+    keyId: 'partner-key-2026-05',
+    plaintextDataKey,
+    encryptedDataKey,
+  },
+);
+
+const paymentRequirementsEncrypted = await createByokEncryptedJsonField(
+  paymentRequirements,
+  {
+    keyId: 'partner-key-2026-05',
+    plaintextDataKey,
+    encryptedDataKey,
+  },
+);
+```
+
 ## Local Build
 
 ```bash

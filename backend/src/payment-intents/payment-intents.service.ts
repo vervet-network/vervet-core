@@ -153,7 +153,14 @@ export class PaymentIntentsService {
         asset,
         address: destinationAddress,
       },
-      context,
+      {
+        ...context,
+        usageSource: {
+          productArea: 'PAYMENT_INTENT',
+          paymentRail: 'GENERIC',
+          intentType: dto.intentType,
+        },
+      },
     );
 
     return this.buildResponse({
@@ -276,7 +283,15 @@ export class PaymentIntentsService {
           paymentRequirements,
           paymentPayload,
         },
-        context,
+        {
+          ...context,
+          usageSource: {
+            productArea: 'PAYMENT_INTENT',
+            paymentRail: 'X402',
+            integration: 'X402',
+            intentType: dto.intentType,
+          },
+        },
       );
 
     return this.buildResponseFromX402(
@@ -358,7 +373,15 @@ export class PaymentIntentsService {
             intent.clientReference,
           ),
         },
-        context,
+        {
+          ...context,
+          usageSource: {
+            productArea: 'PAYMENT_INTENT',
+            paymentRail: 'CIRCLE',
+            integration: 'CIRCLE',
+            intentType: dto.intentType,
+          },
+        },
       );
 
     return this.buildResponseFromCircle(

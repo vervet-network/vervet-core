@@ -6,6 +6,7 @@ import {
   PartnerPricingPlan,
   PartnerStatus,
   PartnerType,
+  Prisma,
   PrismaClient,
   QueryType,
   ResolutionBatchInputFormat,
@@ -100,6 +101,38 @@ describe('Partner pricing and plan usage API (e2e)', () => {
         buildResolutionRequest(partner.partnerId, QueryType.BATCH_VERIFY),
         buildResolutionRequest(
           partner.partnerId,
+          QueryType.VERIFY_ADDRESS,
+          currentMonthDate,
+          {
+            sourceProductArea: 'PAYMENT_INTENT',
+            sourcePaymentRail: 'GENERIC',
+            sourceIntentType: 'GENERIC_TRANSFER',
+          },
+        ),
+        buildResolutionRequest(
+          partner.partnerId,
+          QueryType.VERIFY_ADDRESS,
+          currentMonthDate,
+          {
+            sourceProductArea: 'INTEGRATION',
+            sourcePaymentRail: 'X402',
+            sourceIntegration: 'X402',
+            sourceIntentType: 'X402_PAYMENT',
+          },
+        ),
+        buildResolutionRequest(
+          partner.partnerId,
+          QueryType.VERIFY_ADDRESS,
+          currentMonthDate,
+          {
+            sourceProductArea: 'INTEGRATION',
+            sourcePaymentRail: 'CIRCLE',
+            sourceIntegration: 'CIRCLE',
+            sourceIntentType: 'CCTP',
+          },
+        ),
+        buildResolutionRequest(
+          partner.partnerId,
           QueryType.RESOLVE,
           previousMonthDate,
         ),
@@ -129,6 +162,16 @@ describe('Partner pricing and plan usage API (e2e)', () => {
         byAddressVerifications: number;
         verifyTransferVerifications: number;
         batchVerifications: number;
+        coreApiVerifications: number;
+        paymentIntentVerifications: number;
+        directX402Verifications: number;
+        directCircleVerifications: number;
+        integrationVerifications: number;
+        byRail: {
+          generic: number;
+          x402: number;
+          circle: number;
+        };
         includedVerifications: number | null;
         overageVerifications: number;
       };
@@ -139,11 +182,21 @@ describe('Partner pricing and plan usage API (e2e)', () => {
     expect(billing.plan.requirements.requirementStatus).toBe('UNMET');
     expect(billing.plan.entitlements.bulkVerificationEnabled).toBe(false);
     expect(billing.plan.entitlements.verificationAnalyticsEnabled).toBe(false);
-    expect(billing.usage.verificationsUsed).toBe(4);
+    expect(billing.usage.verificationsUsed).toBe(7);
     expect(billing.usage.byRecipientVerifications).toBe(1);
     expect(billing.usage.byAddressVerifications).toBe(1);
-    expect(billing.usage.verifyTransferVerifications).toBe(1);
+    expect(billing.usage.verifyTransferVerifications).toBe(4);
     expect(billing.usage.batchVerifications).toBe(1);
+    expect(billing.usage.coreApiVerifications).toBe(4);
+    expect(billing.usage.paymentIntentVerifications).toBe(1);
+    expect(billing.usage.directX402Verifications).toBe(1);
+    expect(billing.usage.directCircleVerifications).toBe(1);
+    expect(billing.usage.integrationVerifications).toBe(2);
+    expect(billing.usage.byRail).toEqual({
+      generic: 1,
+      x402: 1,
+      circle: 1,
+    });
     expect(billing.usage.includedVerifications).toBe(2000);
     expect(billing.usage.overageVerifications).toBe(0);
   });
@@ -230,6 +283,13 @@ describe('Partner pricing and plan usage API (e2e)', () => {
     partnerId: string,
     queryType: QueryType,
     requestedAt = new Date(),
+    source: Pick<
+      Prisma.ResolutionRequestCreateManyInput,
+      | 'sourceProductArea'
+      | 'sourcePaymentRail'
+      | 'sourceIntegration'
+      | 'sourceIntentType'
+    > = {},
   ) {
     return {
       queryType,
@@ -256,6 +316,7 @@ describe('Partner pricing and plan usage API (e2e)', () => {
       recommendation: 'safe_to_send',
       flags: [],
       requestedAt,
+      ...source,
     };
   }
 

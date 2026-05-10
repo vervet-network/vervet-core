@@ -21,6 +21,7 @@ import { RequestProductionApprovalDto } from './dto/request-production-approval.
 import { RegisterSelfServiceSigningKeyDto } from './dto/register-self-service-signing-key.dto';
 import { UpdatePartnerSecuritySettingsDto } from './dto/update-partner-security-settings.dto';
 import { UpdatePartnerUserDto } from './dto/update-partner-user.dto';
+import { ValidatePartnerByokKeyDto } from './dto/validate-partner-byok-key.dto';
 import { PartnersService } from './partners.service';
 
 @Controller('partners/me')
@@ -320,6 +321,24 @@ export class PartnerAccountController {
     const settings = await this.partnersService.updatePartnerSecuritySettings(
       authenticatedPartner,
       updatePartnerSecuritySettingsDto,
+    );
+
+    return apiResponse(settings);
+  }
+
+  @Post('security-settings/byok/validate')
+  @RequireCredentialScopes('security:write')
+  @RequirePartnerAccessPolicy({
+    actorTypes: ['PARTNER_USER'],
+    partnerUserRoles: [PartnerUserRole.OWNER],
+  })
+  async validateByokKey(
+    @AuthenticatedPartnerContext() authenticatedPartner: AuthenticatedPartner,
+    @Body() validatePartnerByokKeyDto: ValidatePartnerByokKeyDto,
+  ) {
+    const settings = await this.partnersService.validatePartnerByokKey(
+      authenticatedPartner,
+      validatePartnerByokKeyDto,
     );
 
     return apiResponse(settings);

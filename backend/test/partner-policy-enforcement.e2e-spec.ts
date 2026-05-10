@@ -10,10 +10,11 @@ import {
   PrismaClient,
   ResolutionBatchInputFormat,
 } from '@prisma/client';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
+import { EncryptedSubmissionKmsService } from '../src/common/security/encrypted-submission-kms.service';
 import { hashSecret } from '../src/common/security/secret-hash.util';
 import { generateApiCredential } from '../src/partners/api-credential.util';
 
@@ -264,6 +265,39 @@ describe('Partner policy enforcement (e2e)', () => {
         customerKeyStatus: 'PENDING_VALIDATION',
       }),
     );
+
+    const plaintextDataKey = Buffer.from('validated-byok-data-key');
+    const kmsService = app.get(EncryptedSubmissionKmsService);
+    const decryptSpy = jest
+      .spyOn(kmsService, 'decryptDataKey')
+      .mockResolvedValueOnce(plaintextDataKey);
+    const validationResponse = await request(app.getHttpServer())
+      .post('/v1/partners/me/security-settings/byok/validate')
+      .set('Authorization', `Bearer ${dashboardSession.accessToken}`)
+      .send({
+        encryptedDataKey: 'encrypted-data-key-probe',
+        kmsEncryptionContext: {
+          partnerId: 'partner-test',
+        },
+        expectedPlaintextSha256: createHash('sha256')
+          .update(plaintextDataKey)
+          .digest('hex'),
+      })
+      .expect(201);
+
+    expect(decryptSpy).toHaveBeenCalledWith({
+      customerKeyArn: 'arn:aws:kms:us-east-1:123456789012:key/example',
+      encryptedDataKey: 'encrypted-data-key-probe',
+      encryptionContext: {
+        partnerId: 'partner-test',
+      },
+    });
+    expect(
+      readApiObject<{
+        customerKeyStatus: string;
+      }>(validationResponse.body as unknown).customerKeyStatus,
+    ).toBe('ACTIVE');
+    decryptSpy.mockRestore();
   });
 
   it('allows full-attestation-only partners to read registry data and exposes the correct profile label', async () => {

@@ -1,4 +1,10 @@
 export { VervetClient, assertAllowed } from './client.js';
+export {
+  createByokEncryptedField,
+  createByokEncryptedJsonField,
+  createPlatformManagedEncryptedField,
+  createPlatformManagedEncryptedJsonField,
+} from './encryption.js';
 export { VervetApiError, VervetPolicyDecisionError } from './errors.js';
 export {
   createFastifyPaymentIntentPreHandler,
@@ -6,6 +12,7 @@ export {
 } from './middleware.js';
 export type {
   EnforcementOptions,
+  EncryptedFieldEnvelope,
   PaymentIntentPolicyDecision,
   PaymentIntentType,
   PaymentIntentVerificationRequest,

@@ -42,6 +42,19 @@ Encrypted-submission partners can pass encrypted envelope fields, such as
 the typed request shape to Vervet. Enterprise BYOK envelopes include
 `encryptedDataKey` and optional `kmsEncryptionContext`.
 
+```ts
+import { createByokEncryptedField } from '@vervet-network/sdk';
+
+const recipientIdentifierEncrypted = await createByokEncryptedField(
+  'merchant@example',
+  {
+    keyId: 'partner-key-2026-05',
+    plaintextDataKey,
+    encryptedDataKey,
+  },
+);
+```
+
 ## Enforce x402 Before Payment
 
 `enforceX402Payment` defaults to the `AGENT_SAFE` profile and throws

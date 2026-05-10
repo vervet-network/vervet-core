@@ -112,6 +112,14 @@ interface NormalizedConfirmInput {
 interface ResolutionRequestContext {
   authenticatedPartner: AuthenticatedPartner;
   idempotencyKey: string | null;
+  usageSource?: ResolutionUsageSource;
+}
+
+interface ResolutionUsageSource {
+  productArea: 'CORE_API' | 'PAYMENT_INTENT' | 'INTEGRATION';
+  paymentRail?: 'GENERIC' | 'X402' | 'CIRCLE';
+  integration?: 'X402' | 'CIRCLE';
+  intentType?: string;
 }
 
 interface PartnerPrivacySettings {
@@ -281,6 +289,7 @@ export class ResolutionService {
         providedAddressRaw: null,
         providedAddressNormalized: null,
         lookupDecision,
+        usageSource: requestContext.usageSource,
       });
     }
 
@@ -321,6 +330,7 @@ export class ResolutionService {
           disclosureMode: response.disclosureMode,
           platform: response.platform,
         },
+        usageSource: requestContext.usageSource,
         lookup,
       });
     } catch (error: unknown) {
@@ -405,6 +415,7 @@ export class ResolutionService {
         providedAddressRaw: lookupInput.addressInput,
         providedAddressNormalized: lookupInput.addressNormalized,
         lookupDecision,
+        usageSource: requestContext.usageSource,
       });
     }
 
@@ -449,6 +460,7 @@ export class ResolutionService {
           disclosureMode: response.disclosureMode,
           platform: response.platform ?? lookupInput.platformNormalized,
         },
+        usageSource: requestContext.usageSource,
         lookup,
       });
     } catch (error: unknown) {
@@ -546,6 +558,7 @@ export class ResolutionService {
         providedAddressRaw: address,
         providedAddressNormalized: normalizedAddress,
         lookupDecision,
+        usageSource: requestContext.usageSource,
       });
     }
 
@@ -614,6 +627,7 @@ export class ResolutionService {
           platform: response.platform,
           resolutionContext: 'RECIPIENT_CONTEXT',
         },
+        usageSource: requestContext.usageSource,
         lookup: {
           ...lookup,
           outcome: match ? lookup.outcome : ResolutionOutcome.MISMATCH,
@@ -2093,6 +2107,7 @@ export class ResolutionService {
     providedAddressRaw: string | null;
     providedAddressNormalized: string | null;
     lookupDecision: Exclude<ResolutionLookupDecision, { allowed: true }>;
+    usageSource?: ResolutionUsageSource;
   }): Promise<never> {
     const requesterPrivacySettings = await this.getPartnerPrivacySettings(
       params.authenticatedPartner.partnerId,
@@ -2115,6 +2130,7 @@ export class ResolutionService {
       retentionExpiresAt,
       responseData: null,
       metadata: params.lookupDecision.metadata,
+      usageSource: params.usageSource,
       lookup: {
         outcome: ResolutionOutcome.BLOCKED,
         riskLevel: params.lookupDecision.riskLevel,
@@ -2164,6 +2180,7 @@ export class ResolutionService {
     retentionExpiresAt: Date | null;
     responseData: Prisma.InputJsonValue | null;
     metadata?: Prisma.InputJsonValue;
+    usageSource?: ResolutionUsageSource;
     lookup: LookupResult;
   }) {
     const requestData: Prisma.ResolutionRequestUncheckedCreateInput = {
@@ -2196,6 +2213,10 @@ export class ResolutionService {
       riskLevel: params.lookup.riskLevel,
       recommendation: params.lookup.recommendation,
       flags: params.lookup.flags,
+      sourceProductArea: params.usageSource?.productArea ?? 'CORE_API',
+      sourcePaymentRail: params.usageSource?.paymentRail ?? null,
+      sourceIntegration: params.usageSource?.integration ?? null,
+      sourceIntentType: params.usageSource?.intentType ?? null,
       respondedAt: new Date(),
       retentionExpiresAt: params.retentionExpiresAt,
     };

@@ -160,6 +160,20 @@ describe('Circle integration adapter (e2e)', () => {
       }),
     );
 
+    const usageSourceLog =
+      await prismaClient.resolutionRequest.findFirstOrThrow({
+        where: {
+          requesterPartnerId: requester.partnerId,
+        },
+        orderBy: {
+          requestedAt: 'desc',
+        },
+      });
+    expect(usageSourceLog.sourceProductArea).toBe('INTEGRATION');
+    expect(usageSourceLog.sourcePaymentRail).toBe('CIRCLE');
+    expect(usageSourceLog.sourceIntegration).toBe('CIRCLE');
+    expect(usageSourceLog.sourceIntentType).toBe('BRIDGE_KIT');
+
     const bridgeKitIdempotencyKey = `bridge-kit-${createUniqueSuffix()}`;
     const bridgeKitResponse = await request(app.getHttpServer())
       .post('/v1/integrations/circle/bridge-kit/transfers')

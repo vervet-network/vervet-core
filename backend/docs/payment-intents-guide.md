@@ -196,6 +196,23 @@ const verification = await vervet.enforcePaymentIntent({
 
 See [sdk-guide.md](sdk-guide.md) for x402 helpers and middleware examples.
 
+## Usage Attribution
+
+Payment intent requests are logged as payment-intent verification usage, not as
+core API usage. The plan-usage endpoint also records the rail used by the
+request:
+
+```http
+GET /v1/partners/me/plan-usage
+Authorization: Bearer <secret>
+```
+
+The response includes `paymentIntentVerifications` and `byRail.generic`,
+`byRail.x402`, and `byRail.circle`. Direct x402 and Circle adapter calls are
+tracked separately as integration usage. This reporting works for every partner
+whether they use plaintext requests, platform-managed encrypted submission, or
+enterprise BYOK.
+
 ## Verification Receipt
 
 Every unified payment intent response includes a short-lived signed receipt:

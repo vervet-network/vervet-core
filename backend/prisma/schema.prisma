@@ -673,6 +673,10 @@ model ResolutionRequest {
   riskLevel                               RiskLevel             @default(LOW)
   recommendation                          String?
   flags                                   String[]
+  sourceProductArea                       String?
+  sourcePaymentRail                       String?
+  sourceIntegration                       String?
+  sourceIntentType                        String?
   clientReference                         String?
   idempotencyKey                          String?
   requestFingerprint                      String?
@@ -695,6 +699,9 @@ model ResolutionRequest {
   @@index([recipientIdentifierNormalizedBlindIndex, requestedAt], map: "ResolutionRequest_recipient_blind_requested_idx")
   @@index([outcome, riskLevel, requestedAt])
   @@index([requesterPartnerId, requestedAt])
+  @@index([requesterPartnerId, sourceProductArea, requestedAt], map: "ResolutionRequest_partner_source_area_requested_idx")
+  @@index([requesterPartnerId, sourcePaymentRail, requestedAt], map: "ResolutionRequest_partner_payment_rail_requested_idx")
+  @@index([requesterPartnerId, sourceIntegration, requestedAt], map: "ResolutionRequest_partner_integration_requested_idx")
   @@index([requesterPartnerId, recipientIdentifierNormalized, requestedAt])
   @@index([requesterPartnerId, recipientIdentifierNormalizedBlindIndex, requestedAt], map: "ResolutionRequest_partner_recipient_blind_requested_idx")
   @@index([requesterPartnerId, platformInput, requestedAt])

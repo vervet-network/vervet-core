@@ -101,9 +101,11 @@ DATABASE_APPLICATION_NAME="vervet-backend"
 - `POST /v1/webhooks/:endpointId/rotate-secret`
 - `DELETE /v1/webhooks/:endpointId`
 - `POST /v1/webhooks/deliveries/process`
+- `GET /v1/partners/me/plan-usage`
 - `POST /v1/attestations`
 - `POST /v1/payment-intents/verify`
 - `POST /v1/verification-receipts/verify`
+- `POST /v1/partners/me/security-settings/byok/validate`
 - `POST /v1/resolution/resolve`
 - `POST /v1/resolution/verify`
 - `POST /v1/integrations/circle/pre-send-verification`
@@ -305,6 +307,19 @@ Partner-facing instructions live in
 TypeScript SDK and middleware instructions live in
 [docs/sdk-guide.md](docs/sdk-guide.md).
 
+Partner usage attribution is available from:
+
+```http
+GET /v1/partners/me/plan-usage
+Authorization: Bearer <secret>
+```
+
+The usage response separates core API verification from payment-intent
+verification and direct integration calls. It also breaks out payment rails
+(`GENERIC`, `X402`, and `CIRCLE`) so partners can measure adoption across the
+normal API, x402 agent/merchant payment checks, and Circle-specific wrappers
+without requiring BYOK.
+
 Verification receipts can be checked later with:
 
 ```http
@@ -317,8 +332,10 @@ payment verification.
 
 ## Encrypted Submission And BYOK Coverage
 
-Partners can enable encrypted submission in their security settings. When
-enabled, Vervet accepts encrypted recipient and destination fields on:
+BYOK is optional. Partners can use the normal API without encrypted submission,
+enable platform-managed encrypted submission, or use enterprise BYOK when they
+need a customer-controlled KMS key. When encrypted submission is enabled, Vervet
+accepts encrypted recipient and destination fields on:
 
 - attestation writes and resolution verification
 - unified payment intents, including generic transfers, x402, and Circle
@@ -340,6 +357,9 @@ include `encryptedDataKey`; Vervet decrypts that data key with AWS KMS using the
 customer key ARN before opening the field payload. The runtime uses the standard
 AWS SDK credential chain, so the backend role or credentials must be allowed to
 call `kms:Decrypt` on the configured customer key.
+
+See [docs/byok-guide.md](docs/byok-guide.md) for the validation flow, KMS key
+policy shape, and SDK envelope helper examples.
 
 ## Integration Adapters
 

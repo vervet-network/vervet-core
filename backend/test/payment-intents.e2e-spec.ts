@@ -217,6 +217,20 @@ describe('Unified payment intent verification (e2e)', () => {
     );
     expect(payload.receipt.destinationAddressHash).not.toBe(destinationAddress);
 
+    const usageSourceLog =
+      await prismaClient.resolutionRequest.findFirstOrThrow({
+        where: {
+          requesterPartnerId: requester.partnerId,
+        },
+        orderBy: {
+          requestedAt: 'desc',
+        },
+      });
+    expect(usageSourceLog.sourceProductArea).toBe('PAYMENT_INTENT');
+    expect(usageSourceLog.sourcePaymentRail).toBe('GENERIC');
+    expect(usageSourceLog.sourceIntegration).toBeNull();
+    expect(usageSourceLog.sourceIntentType).toBe('GENERIC_TRANSFER');
+
     const receiptVerificationResponse = await request(app.getHttpServer())
       .post('/v1/verification-receipts/verify')
       .set('Authorization', `Bearer ${requester.secret}`)

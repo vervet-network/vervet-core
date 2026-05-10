@@ -29,6 +29,7 @@ import { createHash, createPublicKey } from 'node:crypto';
 import type { AuthenticatedPartner } from '../auth/authenticated-partner.interface';
 import { AuditService } from '../audit/audit.service';
 import { NormalizationService } from '../common/normalization/normalization.service';
+import { EncryptedSubmissionKmsService } from '../common/security/encrypted-submission-kms.service';
 import { hashSecret, verifySecret } from '../common/security/secret-hash.util';
 import type { EnvironmentVariables } from '../config/environment';
 import {
@@ -64,6 +65,7 @@ import { UpdatePartnerSecuritySettingsDto } from './dto/update-partner-security-
 import { UpdatePartnerAdminStateDto } from './dto/update-partner-admin-state.dto';
 import { UpdatePartnerProductionCorridorDto } from './dto/update-partner-production-corridor.dto';
 import { UpdatePartnerUserDto } from './dto/update-partner-user.dto';
+import { ValidatePartnerByokKeyDto } from './dto/validate-partner-byok-key.dto';
 import {
   partnerUserRoleValues,
   partnerUserStatusValues,
@@ -396,6 +398,13 @@ interface PartnerBillingUsageSummary {
   byAddressVerifications: number;
   verifyTransferVerifications: number;
   batchVerifications: number;
+  coreApiVerifications: number;
+  paymentIntentVerifications: number;
+  directX402Verifications: number;
+  directCircleVerifications: number;
+  genericRailVerifications: number;
+  x402RailVerifications: number;
+  circleRailVerifications: number;
 }
 
 type IssueCredentialInput = Pick<CreateApiCredentialDto, 'label' | 'scopes'> &
@@ -417,6 +426,7 @@ export class PartnersService {
     private readonly normalizationService: NormalizationService,
     private readonly auditService: AuditService,
     private readonly configService: ConfigService<EnvironmentVariables, true>,
+    private readonly encryptedSubmissionKmsService: EncryptedSubmissionKmsService,
   ) {}
 
   async createPartner(createPartnerDto: CreatePartnerDto) {
@@ -1043,6 +1053,83 @@ export class PartnersService {
               updatedSettings.defaultPaymentPolicyProfile,
             enterpriseByokEnabled: updatedSettings.enterpriseByokEnabled,
             customerKeyStatus: updatedSettings.customerKeyStatus,
+          },
+        },
+        transaction,
+      );
+
+      return updatedSettings;
+    });
+  }
+
+  async validatePartnerByokKey(
+    authenticatedPartner: AuthenticatedPartner,
+    validatePartnerByokKeyDto: ValidatePartnerByokKeyDto,
+  ) {
+    const currentSettings = await this.getOrCreatePartnerSecuritySettings(
+      authenticatedPartner.partnerId,
+    );
+
+    if (!currentSettings.enterpriseByokEnabled) {
+      throw new BadRequestException(
+        'enterpriseByokEnabled must be true before validating a BYOK key.',
+      );
+    }
+
+    if (!currentSettings.customerKeyArn) {
+      throw new BadRequestException(
+        'customerKeyArn is required before validating a BYOK key.',
+      );
+    }
+
+    const plaintextDataKey =
+      await this.encryptedSubmissionKmsService.decryptDataKey({
+        customerKeyArn: currentSettings.customerKeyArn,
+        encryptedDataKey: validatePartnerByokKeyDto.encryptedDataKey,
+        encryptionContext: validatePartnerByokKeyDto.kmsEncryptionContext,
+      });
+
+    const expectedHash =
+      validatePartnerByokKeyDto.expectedPlaintextSha256?.toLowerCase();
+
+    if (expectedHash) {
+      const actualHash = createHash('sha256')
+        .update(plaintextDataKey)
+        .digest('hex');
+
+      if (actualHash !== expectedHash) {
+        throw new BadRequestException(
+          'BYOK validation probe plaintext hash did not match.',
+        );
+      }
+    }
+
+    return this.prismaService.$transaction(async (transaction) => {
+      const updatedSettings = await transaction.partnerSecuritySettings.update({
+        where: {
+          id: currentSettings.id,
+        },
+        data: {
+          customerKeyStatus: 'ACTIVE',
+        },
+        select: partnerSecuritySettingsSelect,
+      });
+
+      await this.auditService.recordEvent(
+        {
+          ...this.buildPartnerAuditContext(authenticatedPartner),
+          subjectPartnerId: authenticatedPartner.partnerId,
+          action: 'partner.security_settings.byok_validated',
+          entityType: 'PartnerSecuritySettings',
+          entityId: updatedSettings.id,
+          summary: `Validated BYOK key for '${authenticatedPartner.partnerSlug}'.`,
+          metadata: {
+            enterpriseByokEnabled: updatedSettings.enterpriseByokEnabled,
+            customerKeyArn: updatedSettings.customerKeyArn,
+            customerKeyStatus: updatedSettings.customerKeyStatus,
+            kmsEncryptionContextKeys: Object.keys(
+              validatePartnerByokKeyDto.kmsEncryptionContext ?? {},
+            ),
           },
         },
         transaction,
@@ -3001,21 +3088,75 @@ export class PartnersService {
     const { billingPeriodEnd, billingPeriodStart } =
       this.getCurrentBillingPeriodBounds();
 
-    const usageByQueryType = await this.prismaService.resolutionRequest.groupBy(
-      {
+    const billingPeriodWhere = {
+      requesterPartnerId: partnerId,
+      requestedAt: {
+        gte: billingPeriodStart,
+        lt: billingPeriodEnd,
+      },
+    } satisfies Prisma.ResolutionRequestWhereInput;
+    const [
+      usageByQueryType,
+      coreApiVerifications,
+      paymentIntentVerifications,
+      directX402Verifications,
+      directCircleVerifications,
+      genericRailVerifications,
+      x402RailVerifications,
+      circleRailVerifications,
+    ] = await Promise.all([
+      this.prismaService.resolutionRequest.groupBy({
         by: ['queryType'],
-        where: {
-          requesterPartnerId: partnerId,
-          requestedAt: {
-            gte: billingPeriodStart,
-            lt: billingPeriodEnd,
-          },
-        },
+        where: billingPeriodWhere,
         _count: {
           _all: true,
         },
-      },
-    );
+      }),
+      this.prismaService.resolutionRequest.count({
+        where: {
+          ...billingPeriodWhere,
+          OR: [{ sourceProductArea: 'CORE_API' }, { sourceProductArea: null }],
+        },
+      }),
+      this.prismaService.resolutionRequest.count({
+        where: {
+          ...billingPeriodWhere,
+          sourceProductArea: 'PAYMENT_INTENT',
+        },
+      }),
+      this.prismaService.resolutionRequest.count({
+        where: {
+          ...billingPeriodWhere,
+          sourceProductArea: 'INTEGRATION',
+          sourceIntegration: 'X402',
+        },
+      }),
+      this.prismaService.resolutionRequest.count({
+        where: {
+          ...billingPeriodWhere,
+          sourceProductArea: 'INTEGRATION',
+          sourceIntegration: 'CIRCLE',
+        },
+      }),
+      this.prismaService.resolutionRequest.count({
+        where: {
+          ...billingPeriodWhere,
+          sourcePaymentRail: 'GENERIC',
+        },
+      }),
+      this.prismaService.resolutionRequest.count({
+        where: {
+          ...billingPeriodWhere,
+          sourcePaymentRail: 'X402',
+        },
+      }),
+      this.prismaService.resolutionRequest.count({
+        where: {
+          ...billingPeriodWhere,
+          sourcePaymentRail: 'CIRCLE',
+        },
+      }),
+    ]);
 
     const groupedUsage = new Map(
       usageByQueryType.map((entry) => [entry.queryType, entry._count._all]),
@@ -3039,6 +3180,13 @@ export class PartnersService {
       byAddressVerifications,
       verifyTransferVerifications,
       batchVerifications,
+      coreApiVerifications,
+      paymentIntentVerifications,
+      directX402Verifications,
+      directCircleVerifications,
+      genericRailVerifications,
+      x402RailVerifications,
+      circleRailVerifications,
     };
   }
 
@@ -3328,6 +3476,17 @@ export class PartnersService {
         byAddressVerifications: usage.byAddressVerifications,
         verifyTransferVerifications: usage.verifyTransferVerifications,
         batchVerifications: usage.batchVerifications,
+        coreApiVerifications: usage.coreApiVerifications,
+        paymentIntentVerifications: usage.paymentIntentVerifications,
+        directX402Verifications: usage.directX402Verifications,
+        directCircleVerifications: usage.directCircleVerifications,
+        integrationVerifications:
+          usage.directX402Verifications + usage.directCircleVerifications,
+        byRail: {
+          generic: usage.genericRailVerifications,
+          x402: usage.x402RailVerifications,
+          circle: usage.circleRailVerifications,
+        },
         includedVerifications,
         remainingIncludedVerifications,
         overageVerifications,
