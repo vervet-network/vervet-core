@@ -7,6 +7,10 @@ publishable `@vervet-network/sdk` package.
 ## What It Provides
 
 - typed `VervetClient`
+- `listCoverageChains`
+- `listCoverageAssets`
+- `listCoverageCorridors`
+- `getCoverageCorridor`
 - `verifyPaymentIntent`
 - `enforcePaymentIntent`
 - `verifyX402Payment`
@@ -60,6 +64,24 @@ const paymentRequirementsEncrypted = await createByokEncryptedJsonField(
 ```bash
 npm run sdk:build
 ```
+
+## Coverage Discovery Example
+
+```ts
+const baseUsdc = await vervet.getCoverageCorridor('base', 'USDC');
+
+if (baseUsdc.rails.x402.supported) {
+  console.log(baseUsdc.rails.x402.networks);
+}
+
+if (baseUsdc.rails.circle.supported) {
+  console.log(baseUsdc.rails.circle.products);
+}
+```
+
+Use coverage discovery before selecting a payment rail or Circle wrapper. EURC
+corridors appear as Vervet verification coverage, while Circle transfer
+products are only listed for corridors currently supported by the wrappers.
 
 ## x402 Agent Payment Example
 

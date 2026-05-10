@@ -9,6 +9,102 @@ export type PaymentPolicyProfile = 'STANDARD' | 'STRICT' | 'AGENT_SAFE';
 
 export type PaymentPolicyAction = 'ALLOW' | 'REVIEW' | 'BLOCK';
 
+export type CoverageChainFamily = 'EVM' | 'TRON' | 'SOLANA' | 'OTHER';
+
+export type CoverageTokenStandard =
+  | 'NATIVE'
+  | 'ERC20'
+  | 'TRC20'
+  | 'SPL'
+  | 'OTHER';
+
+export type CoverageMemoPolicy = 'NONE' | 'OPTIONAL' | 'REQUIRED';
+
+export type CoverageCircleProduct =
+  | 'CCTP'
+  | 'BRIDGE_KIT'
+  | 'GATEWAY'
+  | 'PAYMASTER'
+  | 'WALLETS'
+  | 'CONTRACTS';
+
+export interface CoverageChain {
+  id: string;
+  slug: string;
+  displayName: string;
+  family: CoverageChainFamily;
+  caip2: string | null;
+  activeCorridorCount: number;
+  verificationSupported: boolean;
+  paymentIntentSupported: boolean;
+  x402Supported: boolean;
+  x402Networks: string[];
+  circleSupported: boolean;
+  circleProducts: CoverageCircleProduct[];
+}
+
+export interface CoverageAsset {
+  id: string;
+  code: string;
+  symbol: string;
+  displayName: string;
+  activeCorridorCount: number;
+  verificationSupported: boolean;
+  paymentIntentSupported: boolean;
+  circleVerificationOnly: boolean;
+}
+
+export interface CoverageCorridor {
+  id: string;
+  chain: {
+    id: string;
+    slug: string;
+    displayName: string;
+    family: CoverageChainFamily;
+    caip2: string | null;
+  };
+  asset: {
+    id: string;
+    code: string;
+    symbol: string;
+    displayName: string;
+  };
+  standard: CoverageTokenStandard;
+  contractAddress: string | null;
+  decimals: number | null;
+  memoPolicy: CoverageMemoPolicy;
+  memoLabel: string | null;
+  memoRequired: boolean;
+  verificationSupported: boolean;
+  paymentIntentSupported: boolean;
+  x402Supported: boolean;
+  circleSupported: boolean;
+  circleProducts: CoverageCircleProduct[];
+  supportLevel: 'ACTIVE_CORRIDOR';
+  rails: {
+    generic: {
+      supported: boolean;
+      verificationOnly: boolean;
+    };
+    x402: {
+      supported: boolean;
+      verificationOnly: boolean;
+      networks: string[];
+      ecosystem: string | null;
+    };
+    circle: {
+      supported: boolean;
+      verificationOnly: boolean;
+      products: CoverageCircleProduct[];
+    };
+  };
+}
+
+export interface CoverageCorridorQuery {
+  chain?: string;
+  asset?: string;
+}
+
 export interface PaymentIntentPolicyDecision {
   profile: PaymentPolicyProfile;
   action: PaymentPolicyAction;

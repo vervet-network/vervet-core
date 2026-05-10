@@ -1,5 +1,9 @@
 import { VervetApiError, VervetPolicyDecisionError } from './errors.js';
 import type {
+  CoverageAsset,
+  CoverageChain,
+  CoverageCorridor,
+  CoverageCorridorQuery,
   EnforcementOptions,
   PaymentIntentVerificationRequest,
   PaymentIntentVerificationResponse,
@@ -101,6 +105,47 @@ export class VervetClient {
     );
   }
 
+  listCoverageChains(options: RequestOptions = {}): Promise<CoverageChain[]> {
+    return this.get<CoverageChain[]>('/v1/coverage/chains', options);
+  }
+
+  listCoverageAssets(options: RequestOptions = {}): Promise<CoverageAsset[]> {
+    return this.get<CoverageAsset[]>('/v1/coverage/assets', options);
+  }
+
+  listCoverageCorridors(
+    query: CoverageCorridorQuery = {},
+    options: RequestOptions = {},
+  ): Promise<CoverageCorridor[]> {
+    return this.get<CoverageCorridor[]>(
+      `/v1/coverage/corridors${buildQueryString(query)}`,
+      options,
+    );
+  }
+
+  getCoverageCorridor(
+    chain: string,
+    asset: string,
+    options: RequestOptions = {},
+  ): Promise<CoverageCorridor> {
+    return this.get<CoverageCorridor>(
+      `/v1/coverage/corridors/${encodeURIComponent(chain)}/${encodeURIComponent(
+        asset,
+      )}`,
+      options,
+    );
+  }
+
+  private async get<T>(path: string, options: RequestOptions): Promise<T> {
+    const response = await this.fetcher(`${this.baseUrl}${path}`, {
+      method: 'GET',
+      headers: this.buildHeaders(options),
+      signal: options.signal,
+    });
+
+    return this.readApiResponse<T>(path, response);
+  }
+
   private async post<T>(
     path: string,
     body: unknown,
@@ -112,6 +157,11 @@ export class VervetClient {
       body: JSON.stringify(body),
       signal: options.signal,
     });
+
+    return this.readApiResponse<T>(path, response);
+  }
+
+  private async readApiResponse<T>(path: string, response: Response) {
     const responseBody = await readResponseBody(response);
 
     if (!response.ok) {
@@ -147,6 +197,22 @@ export class VervetClient {
       ...options.headers,
     };
   }
+}
+
+function buildQueryString(query: CoverageCorridorQuery): string {
+  const searchParams = new URLSearchParams();
+
+  if (query.chain?.trim()) {
+    searchParams.set('chain', query.chain.trim());
+  }
+
+  if (query.asset?.trim()) {
+    searchParams.set('asset', query.asset.trim());
+  }
+
+  const serialized = searchParams.toString();
+
+  return serialized ? `?${serialized}` : '';
 }
 
 export function assertAllowed(

@@ -102,6 +102,10 @@ DATABASE_APPLICATION_NAME="vervet-backend"
 - `DELETE /v1/webhooks/:endpointId`
 - `POST /v1/webhooks/deliveries/process`
 - `GET /v1/partners/me/plan-usage`
+- `GET /v1/coverage/chains`
+- `GET /v1/coverage/assets`
+- `GET /v1/coverage/corridors`
+- `GET /v1/coverage/corridors/:chain/:asset`
 - `POST /v1/attestations`
 - `POST /v1/payment-intents/verify`
 - `POST /v1/verification-receipts/verify`
@@ -262,6 +266,25 @@ Relevant environment variables:
 - `RESOLUTION_LOOKUP_ENUMERATION_WINDOW_MS`
 - `RESOLUTION_LOOKUP_ENUMERATION_MAX_IDENTIFIERS`
 - `RESOLUTION_REQUEST_RETENTION_MS`
+
+## Coverage Discovery
+
+Partners can inspect Vervet verification coverage before building a send flow:
+
+```http
+GET /v1/coverage/chains
+GET /v1/coverage/assets
+GET /v1/coverage/corridors
+GET /v1/coverage/corridors/:chain/:asset
+Authorization: Bearer <secret>
+```
+
+`/v1/coverage/corridors` accepts optional `chain` and `asset` query filters.
+Each corridor response includes whether generic verification, unified payment
+intents, x402 payment-recipient verification, and Circle wrappers are available.
+Circle products are listed only when the corridor is supported by the relevant
+wrapper; EURC corridors remain Vervet verification coverage unless a compatible
+Circle transfer rail is exposed.
 
 ## Payment Intent Verification
 

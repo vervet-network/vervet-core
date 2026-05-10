@@ -13,6 +13,24 @@ const vervet = new VervetClient({
 });
 ```
 
+## Discover Coverage
+
+```ts
+const baseUsdc = await vervet.getCoverageCorridor('base', 'USDC');
+
+if (baseUsdc.rails.circle.supported) {
+  console.log(baseUsdc.rails.circle.products);
+}
+
+const x402Corridors = await vervet.listCoverageCorridors({
+  asset: 'USDC',
+});
+```
+
+Coverage responses describe Vervet generic verification, unified payment
+intent support, x402 network mappings, Circle product wrappers, and memo/tag
+requirements for each active chain/asset corridor.
+
 ## Verify A Payment Intent
 
 ```ts

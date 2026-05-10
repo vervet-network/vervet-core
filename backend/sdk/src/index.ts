@@ -11,6 +11,14 @@ export {
   createPaymentIntentMiddleware,
 } from './middleware.js';
 export type {
+  CoverageAsset,
+  CoverageChain,
+  CoverageChainFamily,
+  CoverageCircleProduct,
+  CoverageCorridor,
+  CoverageCorridorQuery,
+  CoverageMemoPolicy,
+  CoverageTokenStandard,
   EnforcementOptions,
   EncryptedFieldEnvelope,
   PaymentIntentPolicyDecision,

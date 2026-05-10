@@ -17,6 +17,10 @@ Supported intent types:
 - `X402_PAYMENT`
 - `CIRCLE_TRANSFER`
 
+Before choosing a rail, partners can inspect supported chain/asset corridors
+with `GET /v1/coverage/corridors` or
+`GET /v1/coverage/corridors/:chain/:asset`.
+
 ## Generic Transfer
 
 ```json

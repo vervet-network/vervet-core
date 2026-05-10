@@ -5,6 +5,7 @@ import { AuditModule } from './audit/audit.module';
 import { AuthModule } from './auth/auth.module';
 import { AttestationsModule } from './attestations/attestations.module';
 import { validateEnvironment } from './config/environment';
+import { CoverageModule } from './coverage-discovery/coverage-discovery.module';
 import { DataFeedHealthModule } from './data-feed-health/data-feed-health.module';
 import { HealthModule } from './health/health.module';
 import { IntegrationsModule } from './integrations/integrations.module';
@@ -27,6 +28,7 @@ import { WebhooksModule } from './webhooks/webhooks.module';
       cache: true,
       validate: validateEnvironment,
     }),
+    CoverageModule,
     AuditApiModule,
     AuditModule,
     AuthModule,
