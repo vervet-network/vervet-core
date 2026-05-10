@@ -1373,7 +1373,7 @@ export class ResolutionService {
     }
 
     const value = params.encryptedValue
-      ? this.openEncryptedSensitiveInput(
+      ? await this.openEncryptedSensitiveInput(
           params.encryptedValue,
           await params.loadEncryptedSubmissionPolicy(),
           params.fieldLabel,
@@ -1399,7 +1399,7 @@ export class ResolutionService {
     encryptedValue: EncryptedFieldDto,
     encryptedSubmissionPolicy: PartnerEncryptedSubmissionPolicy,
     fieldLabel: string,
-  ): string {
+  ): Promise<string> {
     return this.encryptedSubmissionService.openField(
       encryptedValue,
       encryptedSubmissionPolicy,

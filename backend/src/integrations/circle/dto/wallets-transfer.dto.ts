@@ -1,13 +1,27 @@
-import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import {
+  IsIn,
+  IsOptional,
+  IsString,
+  MaxLength,
+  ValidateNested,
+} from 'class-validator';
+import { EncryptedFieldDto } from '../../../common/security/encrypted-field.dto';
 
 export const circleWalletFeeLevels = ['LOW', 'MEDIUM', 'HIGH'] as const;
 
 export type CircleWalletFeeLevel = (typeof circleWalletFeeLevels)[number];
 
 export class CircleWalletsTransferDto {
+  @IsOptional()
   @IsString()
   @MaxLength(128)
-  recipientIdentifier!: string;
+  recipientIdentifier?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EncryptedFieldDto)
+  recipientIdentifierEncrypted?: EncryptedFieldDto;
 
   @IsString()
   @MaxLength(64)
@@ -18,9 +32,15 @@ export class CircleWalletsTransferDto {
   @MaxLength(32)
   asset?: string;
 
+  @IsOptional()
   @IsString()
   @MaxLength(200)
-  destinationAddress!: string;
+  destinationAddress?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EncryptedFieldDto)
+  destinationAddressEncrypted?: EncryptedFieldDto;
 
   @IsString()
   @MaxLength(80)

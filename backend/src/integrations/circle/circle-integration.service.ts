@@ -1,6 +1,11 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import type { AuthenticatedPartner } from '../../auth/authenticated-partner.interface';
 import { NormalizationService } from '../../common/normalization/normalization.service';
+import type { EncryptedFieldDto } from '../../common/security/encrypted-field.dto';
+import {
+  EncryptedSubmissionService,
+  type PartnerEncryptedSubmissionPolicy,
+} from '../../common/security/encrypted-submission.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   ResolutionService,
@@ -25,6 +30,7 @@ export interface CirclePreSendVerificationResponse {
   sourceChain: string;
   destinationChain: string;
   asset: 'USDC';
+  verifiedRecipientAddress: string;
   amount: string | null;
   clientReference: string | null;
   readyToInitiate: boolean;
@@ -39,6 +45,7 @@ export class CircleIntegrationService {
     private readonly normalizationService: NormalizationService,
     private readonly resolutionService: ResolutionService,
     private readonly circleIntegrationEventsService: CircleIntegrationEventsService,
+    private readonly encryptedSubmissionService: EncryptedSubmissionService,
   ) {}
 
   async verifyPreSendTransfer(
@@ -51,6 +58,22 @@ export class CircleIntegrationService {
       recordEvent?: boolean;
     } = {},
   ): Promise<CirclePreSendVerificationResponse> {
+    const loadEncryptedSubmissionPolicy =
+      this.createEncryptedSubmissionPolicyLoader(
+        context.authenticatedPartner.partnerId,
+      );
+    const recipientIdentifier = await this.resolveSensitiveString(
+      'recipientIdentifier',
+      [dto.recipientIdentifier],
+      [dto.recipientIdentifierEncrypted],
+      loadEncryptedSubmissionPolicy,
+    );
+    const destinationAddress = await this.resolveSensitiveString(
+      'destinationAddress',
+      [dto.destinationAddress],
+      [dto.destinationAddressEncrypted],
+      loadEncryptedSubmissionPolicy,
+    );
     const product = dto.product ?? 'CCTP';
     const sourceChain = this.normalizationService.normalizeChain(
       dto.sourceChain,
@@ -89,10 +112,10 @@ export class CircleIntegrationService {
 
     const verification = await this.resolutionService.verify(
       {
-        recipientIdentifier: dto.recipientIdentifier,
+        recipientIdentifier,
         chain: destinationChain,
         asset,
-        address: dto.destinationAddress,
+        address: destinationAddress,
       },
       context,
     );
@@ -105,6 +128,7 @@ export class CircleIntegrationService {
       sourceChain,
       destinationChain,
       asset,
+      verifiedRecipientAddress: destinationAddress,
       amount: dto.amount?.trim() || null,
       clientReference: dto.clientReference?.trim() || null,
       readyToInitiate: verification.verified,
@@ -148,14 +172,32 @@ export class CircleIntegrationService {
     params: {
       chain: string;
       asset?: string;
-      recipientIdentifier: string;
-      destinationAddress: string;
+      recipientIdentifier?: string;
+      recipientIdentifierEncrypted?: EncryptedFieldDto;
+      destinationAddress?: string;
+      destinationAddressEncrypted?: EncryptedFieldDto;
     },
     context: {
       authenticatedPartner: AuthenticatedPartner;
       idempotencyKey: string | null;
     },
   ) {
+    const loadEncryptedSubmissionPolicy =
+      this.createEncryptedSubmissionPolicyLoader(
+        context.authenticatedPartner.partnerId,
+      );
+    const recipientIdentifier = await this.resolveSensitiveString(
+      'recipientIdentifier',
+      [params.recipientIdentifier],
+      [params.recipientIdentifierEncrypted],
+      loadEncryptedSubmissionPolicy,
+    );
+    const destinationAddress = await this.resolveSensitiveString(
+      'destinationAddress',
+      [params.destinationAddress],
+      [params.destinationAddressEncrypted],
+      loadEncryptedSubmissionPolicy,
+    );
     const chain = this.normalizeChain(params.chain);
     const asset = this.normalizeUsdcAsset(params.asset);
 
@@ -163,10 +205,10 @@ export class CircleIntegrationService {
 
     const verification = await this.resolutionService.verify(
       {
-        recipientIdentifier: params.recipientIdentifier,
+        recipientIdentifier,
         chain,
         asset,
-        address: params.destinationAddress,
+        address: destinationAddress,
       },
       context,
     );
@@ -174,6 +216,8 @@ export class CircleIntegrationService {
     return {
       chain,
       asset,
+      recipientIdentifier,
+      destinationAddress,
       verification,
     };
   }
@@ -313,5 +357,70 @@ export class CircleIntegrationService {
     }
 
     return Boolean(resolveCircleAppKitChain(chain));
+  }
+
+  private async resolveSensitiveString(
+    fieldName: string,
+    plainValues: Array<string | null | undefined>,
+    encryptedValues: Array<EncryptedFieldDto | null | undefined>,
+    loadEncryptedSubmissionPolicy: () => Promise<PartnerEncryptedSubmissionPolicy>,
+  ) {
+    const providedPlainValues = plainValues
+      .map((value) => (typeof value === 'string' ? value.trim() : ''))
+      .filter((value) => value.length > 0);
+    const uniquePlainValues = [...new Set(providedPlainValues)];
+    const providedEncryptedValues = encryptedValues.filter(
+      (value): value is EncryptedFieldDto => Boolean(value),
+    );
+
+    if (uniquePlainValues.length > 1) {
+      throw new BadRequestException(
+        `${fieldName} includes conflicting plaintext values.`,
+      );
+    }
+
+    if (uniquePlainValues.length > 0 && providedEncryptedValues.length > 0) {
+      throw new BadRequestException(
+        `${fieldName} must be submitted either as plaintext or encrypted, not both.`,
+      );
+    }
+
+    if (providedEncryptedValues.length > 1) {
+      throw new BadRequestException(
+        `${fieldName} must include only one encrypted value.`,
+      );
+    }
+
+    const value = providedEncryptedValues[0]
+      ? await this.encryptedSubmissionService.openField(
+          providedEncryptedValues[0],
+          await loadEncryptedSubmissionPolicy(),
+          fieldName,
+        )
+      : uniquePlainValues[0];
+
+    const normalizedValue = value?.trim();
+
+    if (!normalizedValue) {
+      throw new BadRequestException(
+        `${fieldName} is required as plaintext or encrypted.`,
+      );
+    }
+
+    return normalizedValue;
+  }
+
+  private createEncryptedSubmissionPolicyLoader(partnerId: string) {
+    let encryptedSubmissionPolicyPromise: Promise<PartnerEncryptedSubmissionPolicy> | null =
+      null;
+
+    return () => {
+      if (!encryptedSubmissionPolicyPromise) {
+        encryptedSubmissionPolicyPromise =
+          this.encryptedSubmissionService.getPartnerPolicy(partnerId);
+      }
+
+      return encryptedSubmissionPolicyPromise;
+    };
   }
 }

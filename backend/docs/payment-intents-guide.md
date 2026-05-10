@@ -32,6 +32,48 @@ Supported intent types:
 }
 ```
 
+Encrypted-submission partners can send sensitive fields as encrypted envelopes
+instead of plaintext:
+
+```json
+{
+  "intentType": "GENERIC_TRANSFER",
+  "recipientIdentifierEncrypted": {
+    "alg": "AES-256-GCM",
+    "keyId": "partner-key-2026-05",
+    "iv": "...",
+    "ciphertext": "..."
+  },
+  "chain": "base",
+  "asset": "USDC",
+  "destinationAddressEncrypted": {
+    "alg": "AES-256-GCM",
+    "keyId": "partner-key-2026-05",
+    "iv": "...",
+    "ciphertext": "..."
+  },
+  "amount": "5.00"
+}
+```
+
+For platform-managed encrypted submission, each envelope uses the partner's
+submission key and does not include `encryptedDataKey`. For enterprise BYOK,
+the envelope must include `encryptedDataKey`, encrypted by the configured AWS
+KMS customer key, and may include `kmsEncryptionContext`:
+
+```json
+{
+  "alg": "AES-256-GCM",
+  "keyId": "partner-key-2026-05",
+  "iv": "...",
+  "ciphertext": "...",
+  "encryptedDataKey": "...",
+  "kmsEncryptionContext": {
+    "partnerId": "partner_123"
+  }
+}
+```
+
 ## x402 Payment
 
 ```json
@@ -50,6 +92,10 @@ Supported intent types:
   }
 }
 ```
+
+For x402, `recipientIdentifierEncrypted`, `payToEncrypted`,
+`paymentRequirementsEncrypted`, and `paymentPayloadEncrypted` are supported.
+Encrypted object fields must decrypt to JSON objects.
 
 ## Circle Transfer
 
@@ -84,7 +130,10 @@ recipient under the selected rail. A false value means the caller should block,
 refresh, or review the payment intent before funds move.
 
 `policyDecision.action` is the enforcement decision customers should use before
-funds move. The supported profiles are:
+funds move. Requests can pass `policyProfile` directly. When it is omitted,
+Vervet uses the partner's stored `defaultPaymentPolicyProfile` from
+`GET/PATCH /v1/partners/me/security-settings`, falling back to `STANDARD` when
+no default has been configured. The supported profiles are:
 
 - `STANDARD`: allows verified destinations, reviews manual-review signals, and
   blocks unverified or high-risk destinations.
@@ -105,6 +154,47 @@ Example decision:
   }
 }
 ```
+
+## Configure The Default Profile
+
+Dashboard owners can set the default profile once instead of passing
+`policyProfile` on every payment intent request:
+
+```http
+PATCH /v1/partners/me/security-settings
+Authorization: Bearer <dashboard-session-token>
+```
+
+```json
+{
+  "defaultPaymentPolicyProfile": "AGENT_SAFE"
+}
+```
+
+The setting is returned by:
+
+```http
+GET /v1/partners/me/security-settings
+Authorization: Bearer <dashboard-session-token>
+```
+
+## TypeScript SDK
+
+The SDK wraps the same endpoint and can enforce policy decisions before the app
+continues:
+
+```ts
+const verification = await vervet.enforcePaymentIntent({
+  intentType: 'GENERIC_TRANSFER',
+  recipientIdentifier: 'merchant@example',
+  chain: 'base',
+  asset: 'USDC',
+  destinationAddress: '0x1111111111111111111111111111111111111111',
+  amount: '5.00',
+});
+```
+
+See [sdk-guide.md](sdk-guide.md) for x402 helpers and middleware examples.
 
 ## Verification Receipt
 
@@ -142,6 +232,10 @@ The receipt intentionally hashes partner, recipient, and destination values. It
 is meant for customer audit logs, support investigations, and agent/processor
 payment records without spreading raw wallet identifiers to every downstream
 system.
+
+Encrypted payment intent submissions are decrypted only long enough to run the
+verification flow. The underlying resolution log stores recipient/address input,
+response data, and metadata in ciphertext companion columns.
 
 ## Verify A Receipt
 

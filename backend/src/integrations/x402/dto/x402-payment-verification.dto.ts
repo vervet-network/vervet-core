@@ -1,13 +1,28 @@
-import { IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import {
+  IsObject,
+  IsOptional,
+  IsString,
+  MaxLength,
+  ValidateNested,
+} from 'class-validator';
+import { EncryptedFieldDto } from '../../../common/security/encrypted-field.dto';
 
 export class X402PaymentVerificationDto {
+  @IsOptional()
   @IsString()
   @MaxLength(128)
-  recipientIdentifier!: string;
+  recipientIdentifier?: string;
 
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EncryptedFieldDto)
+  recipientIdentifierEncrypted?: EncryptedFieldDto;
+
+  @IsOptional()
   @IsString()
   @MaxLength(32)
-  asset!: string;
+  asset?: string;
 
   @IsOptional()
   @IsString()
@@ -30,6 +45,11 @@ export class X402PaymentVerificationDto {
   payTo?: string;
 
   @IsOptional()
+  @ValidateNested()
+  @Type(() => EncryptedFieldDto)
+  payToEncrypted?: EncryptedFieldDto;
+
+  @IsOptional()
   @IsString()
   @MaxLength(80)
   amount?: string;
@@ -49,6 +69,16 @@ export class X402PaymentVerificationDto {
   paymentRequirements?: Record<string, unknown>;
 
   @IsOptional()
+  @ValidateNested()
+  @Type(() => EncryptedFieldDto)
+  paymentRequirementsEncrypted?: EncryptedFieldDto;
+
+  @IsOptional()
   @IsObject()
   paymentPayload?: Record<string, unknown>;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EncryptedFieldDto)
+  paymentPayloadEncrypted?: EncryptedFieldDto;
 }

@@ -13,7 +13,7 @@ import {
   RecipientStatus,
   TokenStandard,
 } from '@prisma/client';
-import { randomBytes } from 'node:crypto';
+import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 import {
   createServer,
   type IncomingMessage,
@@ -35,6 +35,7 @@ const databaseUrl =
   'postgresql://postgres:postgres@localhost:54329/vervet_network?schema=public';
 const adminApiToken = 'x402-integration-admin-token';
 const webhookSigningMasterSecret = 'x402-integration-webhook-secret';
+const encryptedSubmissionMasterSecret = 'test-webhook-signing-secret';
 
 describe('x402 integration adapter (e2e)', () => {
   let app: INestApplication<App>;
@@ -54,6 +55,8 @@ describe('x402 integration adapter (e2e)', () => {
     process.env.DATABASE_URL = databaseUrl;
     process.env.ADMIN_API_TOKEN = adminApiToken;
     process.env.WEBHOOK_SIGNING_MASTER_SECRET = webhookSigningMasterSecret;
+    process.env.ENCRYPTED_SUBMISSION_MASTER_SECRET =
+      encryptedSubmissionMasterSecret;
     process.env.BLIND_INDEX_MASTER_SECRET = webhookSigningMasterSecret;
     process.env.WEBHOOK_DELIVERY_PROCESSOR_ENABLED = 'false';
     process.env.X402_FACILITATOR_URL = facilitatorBaseUrl;
@@ -235,6 +238,76 @@ describe('x402 integration adapter (e2e)', () => {
       resource: 'https://merchant.example/api/premium',
     });
     expect(payload.x402.nextAction).toBe('verify_or_settle_payment_payload');
+  });
+
+  it('accepts encrypted x402 recipient and payment requirement payloads', async () => {
+    const requester = await createRequesterPartner({
+      enableEncryptedSubmission: true,
+    });
+    const baseUsdcNetwork = await ensureUsdcCorridor({
+      chainSlug: 'base',
+      chainDisplayName: 'Base',
+      contractAddress: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+    });
+    const destinationAddress = '0x9999999999999999999999999999999999990999';
+    const recipientIdentifier = `x402-encrypted-${createUniqueSuffix()}@merchant`;
+
+    await createAttestedDestination({
+      assetNetworkId: baseUsdcNetwork.id,
+      address: destinationAddress,
+      recipientIdentifier,
+    });
+
+    const response = await request(app.getHttpServer())
+      .post('/v1/integrations/x402/payments/verify')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .send({
+        recipientIdentifierEncrypted: encryptField(recipientIdentifier),
+        paymentRequirementsEncrypted: encryptField(
+          JSON.stringify({
+            scheme: 'exact',
+            network: 'eip155:8453',
+            amount: '500000',
+            asset: 'USDC',
+            payTo: destinationAddress,
+          }),
+        ),
+      })
+      .expect(201);
+
+    const payload = readApiObject<{
+      readyToAcceptPayment: boolean;
+      recommendation: string;
+      x402: {
+        paymentRequirement: {
+          payTo: string;
+          asset: string;
+          amount: string;
+        };
+      };
+      receipt: {
+        recipientIdentifierHash: string;
+        destinationAddressHash: string;
+      };
+    }>(response.body as unknown);
+
+    expect(payload).toEqual(
+      expect.objectContaining({
+        readyToAcceptPayment: true,
+        recommendation: 'accept_x402_payment',
+      }),
+    );
+    expect(payload.x402.paymentRequirement).toEqual(
+      expect.objectContaining({
+        payTo: destinationAddress,
+        asset: 'USDC',
+        amount: '500000',
+      }),
+    );
+    expect(payload.receipt.recipientIdentifierHash).not.toBe(
+      recipientIdentifier,
+    );
+    expect(payload.receipt.destinationAddressHash).not.toBe(destinationAddress);
   });
 
   it('exposes an agent-facing x402 wallet verification route before payment signing', async () => {
@@ -661,7 +734,11 @@ describe('x402 integration adapter (e2e)', () => {
       .expect(400);
   });
 
-  async function createRequesterPartner() {
+  async function createRequesterPartner(
+    params: {
+      enableEncryptedSubmission?: boolean;
+    } = {},
+  ) {
     const generatedCredential = generateApiCredential();
     const partner = await prismaClient.partner.create({
       data: {
@@ -688,6 +765,15 @@ describe('x402 integration adapter (e2e)', () => {
       },
     });
     createdPartnerIds.add(partner.id);
+
+    if (params.enableEncryptedSubmission) {
+      await prismaClient.partnerSecuritySettings.create({
+        data: {
+          partnerId: partner.id,
+          enableEncryptedSubmission: true,
+        },
+      });
+    }
 
     return {
       partnerId: partner.id,
@@ -834,6 +920,32 @@ function readApiObject<T>(value: unknown) {
   const envelope = value as ApiEnvelope<T>;
 
   return envelope.data;
+}
+
+function encryptField(value: string) {
+  const keyId = `test-key-${createUniqueSuffix()}`;
+  const iv = randomBytes(12);
+  const cipher = createCipheriv(
+    'aes-256-gcm',
+    createHash('sha256')
+      .update(
+        `vervet:encrypted-submission:${keyId}:${encryptedSubmissionMasterSecret}`,
+      )
+      .digest(),
+    iv,
+  );
+  const ciphertext = Buffer.concat([
+    cipher.update(value, 'utf8'),
+    cipher.final(),
+  ]);
+  const authTag = cipher.getAuthTag();
+
+  return {
+    alg: 'AES-256-GCM',
+    keyId,
+    iv: iv.toString('base64url'),
+    ciphertext: Buffer.concat([ciphertext, authTag]).toString('base64url'),
+  };
 }
 
 function createMockFacilitatorServer(

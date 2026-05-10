@@ -9,6 +9,7 @@ import {
   Min,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { paymentPolicyProfiles } from '../../payment-intents/payment-intent-policy.types';
 
 export class UpdatePartnerSecuritySettingsDto {
   @IsOptional()
@@ -44,6 +45,19 @@ export class UpdatePartnerSecuritySettingsDto {
   enableEncryptedSubmission?: boolean;
 
   @IsOptional()
+  @IsBoolean()
+  enterpriseByokEnabled?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  customerKeyArn?: string;
+
+  @IsOptional()
+  @IsIn(['ACTIVE', 'DISABLED', 'PENDING_VALIDATION'])
+  customerKeyStatus?: 'ACTIVE' | 'DISABLED' | 'PENDING_VALIDATION';
+
+  @IsOptional()
   @IsIn(['NO_RETAIN', 'SHORT_RETENTION', 'STANDARD_RETENTION'])
   rawVerificationRetentionMode?:
     | 'NO_RETAIN'
@@ -59,4 +73,8 @@ export class UpdatePartnerSecuritySettingsDto {
   @IsOptional()
   @IsBoolean()
   encryptAuditExports?: boolean;
+
+  @IsOptional()
+  @IsIn(paymentPolicyProfiles)
+  defaultPaymentPolicyProfile?: (typeof paymentPolicyProfiles)[number];
 }

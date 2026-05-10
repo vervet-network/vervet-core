@@ -104,6 +104,7 @@ export class CircleBridgeKitService {
       mode,
       sourceCircleChain,
       destinationCircleChain,
+      verifiedRecipientAddress: preSendVerification.verifiedRecipientAddress,
       idempotencyKey: context.idempotencyKey,
     });
     const operation = await this.runBridgeKitOperationIfRequested({
@@ -159,12 +160,13 @@ export class CircleBridgeKitService {
     mode: CircleBridgeKitExecutionMode;
     sourceCircleChain: string;
     destinationCircleChain: string;
+    verifiedRecipientAddress: string;
     idempotencyKey: string | null;
   }): CircleBridgeKitPlan {
     const sourceWalletAddress =
       params.dto.circleWallets?.sourceWalletAddress.trim() ||
       '<source-wallet-address>';
-    const destinationAddress = params.dto.destinationAddress.trim();
+    const destinationAddress = params.verifiedRecipientAddress;
     const traceId =
       params.dto.clientReference?.trim() || params.idempotencyKey || undefined;
     const config = this.buildBridgeConfig(params.dto);

@@ -375,6 +375,7 @@ model PartnerSecuritySettings {
   rawVerificationRetentionMode  String   @default("SHORT_RETENTION")
   rawVerificationRetentionHours Int      @default(24)
   encryptAuditExports           Boolean  @default(true)
+  defaultPaymentPolicyProfile   String   @default("STANDARD")
   enterpriseByokEnabled         Boolean  @default(false)
   customerKeyArn                String?
   customerKeyStatus             String?
@@ -700,25 +701,29 @@ model ResolutionRequest {
 }
 
 model CircleIntegrationEvent {
-  id                String     @id @default(cuid())
-  partnerId         String?
-  product           String
-  eventType         String
-  mode              String?
-  sourceChain       String
-  destinationChain  String
-  assetSymbol       String
-  amount            String?
-  clientReference   String?
-  idempotencyKey    String?
-  readyToInitiate   Boolean    @default(false)
-  verified          Boolean    @default(false)
-  match             Boolean?
-  riskLevel         RiskLevel?
-  recommendation    String?
-  metadata          Json?
-  createdAt         DateTime   @default(now())
-  partner           Partner?   @relation("CircleIntegrationEventPartner", fields: [partnerId], references: [id], onDelete: SetNull)
+  id                        String     @id @default(cuid())
+  partnerId                 String?
+  product                   String
+  eventType                 String
+  mode                      String?
+  sourceChain               String
+  destinationChain          String
+  assetSymbol               String
+  amount                    String?
+  amountCiphertext          String?    @db.Text
+  clientReference           String?
+  clientReferenceCiphertext String?    @db.Text
+  idempotencyKey            String?
+  idempotencyKeyCiphertext  String?    @db.Text
+  readyToInitiate           Boolean    @default(false)
+  verified                  Boolean    @default(false)
+  match                     Boolean?
+  riskLevel                 RiskLevel?
+  recommendation            String?
+  metadata                  Json?
+  metadataCiphertext        String?    @db.Text
+  createdAt                 DateTime   @default(now())
+  partner                   Partner?   @relation("CircleIntegrationEventPartner", fields: [partnerId], references: [id], onDelete: SetNull)
 
   @@index([partnerId, createdAt])
   @@index([partnerId, product, createdAt])

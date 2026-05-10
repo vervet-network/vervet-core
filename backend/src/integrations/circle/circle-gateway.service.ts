@@ -156,7 +156,8 @@ export class CircleGatewayService {
       ),
     ]);
     const depositorAddress = dto.depositorAddress.trim();
-    const verifiedRecipientAddress = dto.destinationAddress.trim();
+    const verifiedRecipientAddress =
+      preSendVerification.verifiedRecipientAddress;
     const sourceSigner = dto.sourceSigner?.trim() || depositorAddress;
     const destinationCaller =
       dto.destinationCaller?.trim() ?? this.zeroBytes32();

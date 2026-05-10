@@ -68,7 +68,9 @@ export class CircleContractsService {
           chain: dto.chain,
           asset: dto.asset,
           recipientIdentifier: dto.recipientIdentifier,
+          recipientIdentifierEncrypted: dto.recipientIdentifierEncrypted,
           destinationAddress: dto.destinationAddress,
+          destinationAddressEncrypted: dto.destinationAddressEncrypted,
         },
         context,
       );
@@ -86,7 +88,7 @@ export class CircleContractsService {
     if (dto.abiFunctionSignature?.trim()) {
       body.abiFunctionSignature = dto.abiFunctionSignature.trim();
       body.abiParameters = dto.abiParameters ?? [
-        dto.destinationAddress.trim(),
+        verification.destinationAddress,
         amount ?? '<amount>',
       ];
     }
@@ -125,7 +127,7 @@ export class CircleContractsService {
         },
         circleChain,
         contractAddress: dto.contractAddress.trim(),
-        verifiedRecipientAddress: dto.destinationAddress.trim(),
+        verifiedRecipientAddress: verification.destinationAddress,
         amount,
         apiReadyPayload: {
           headers: {

@@ -295,8 +295,15 @@ Optional `policyProfile` values:
 - `AGENT_SAFE` - optimized for automated and x402 agent payments; blocks x402
   payments unless the recipient wallet is verified, low-risk, and unflagged.
 
+If `policyProfile` is omitted, Vervet uses the partner's
+`defaultPaymentPolicyProfile` from `GET/PATCH /v1/partners/me/security-settings`
+and falls back to `STANDARD` when no dashboard default has been configured.
+
 Partner-facing instructions live in
 [docs/payment-intents-guide.md](docs/payment-intents-guide.md).
+
+TypeScript SDK and middleware instructions live in
+[docs/sdk-guide.md](docs/sdk-guide.md).
 
 Verification receipts can be checked later with:
 
@@ -307,6 +314,32 @@ Authorization: Bearer <secret>
 
 This validates the receipt signature and expiry without re-running the original
 payment verification.
+
+## Encrypted Submission And BYOK Coverage
+
+Partners can enable encrypted submission in their security settings. When
+enabled, Vervet accepts encrypted recipient and destination fields on:
+
+- attestation writes and resolution verification
+- unified payment intents, including generic transfers, x402, and Circle
+  transfer intents
+- direct x402 payment verification routes
+- direct Circle wrappers for pre-send verification, Bridge Kit, CCTP, Gateway,
+  Paymaster, Wallets, and Contracts
+
+Payment intent and x402 routes also accept encrypted x402 payload objects such
+as `paymentRequirementsEncrypted` and `paymentPayloadEncrypted`. Circle adapter
+event analytics minimize sensitive values at rest by writing amount, client
+reference, idempotency key, and metadata to ciphertext companion columns.
+
+For platform-managed encrypted submission, clients omit `encryptedDataKey` and
+Vervet decrypts with `ENCRYPTED_SUBMISSION_MASTER_SECRET`. For enterprise BYOK,
+set `enterpriseByokEnabled`, `customerKeyArn`, and `customerKeyStatus:
+"ACTIVE"` in partner security settings. BYOK encrypted field envelopes must
+include `encryptedDataKey`; Vervet decrypts that data key with AWS KMS using the
+customer key ARN before opening the field payload. The runtime uses the standard
+AWS SDK credential chain, so the backend role or credentials must be allowed to
+call `kms:Decrypt` on the configured customer key.
 
 ## Integration Adapters
 
@@ -456,6 +489,9 @@ auth can be provided with `X402_FACILITATOR_API_KEY`.
 
 Partner-facing x402 integration instructions live in
 [docs/x402-integration-guide.md](docs/x402-integration-guide.md).
+
+For agent and merchant apps, the TypeScript SDK can enforce x402 payment
+requirements before payment submission with `enforceX402Payment`.
 
 Circle analytics are available at:
 

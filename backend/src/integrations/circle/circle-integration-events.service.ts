@@ -1,6 +1,9 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Prisma, RiskLevel } from '@prisma/client';
+import type { EnvironmentVariables } from '../../config/environment';
 import { PrismaService } from '../../prisma/prisma.service';
+import { sealString } from '../../common/security/sealed-data.util';
 
 export type CircleIntegrationEventProduct =
   | 'CCTP'
@@ -40,7 +43,10 @@ export interface RecordCircleIntegrationEventInput {
 
 @Injectable()
 export class CircleIntegrationEventsService {
-  constructor(private readonly prismaService: PrismaService) {}
+  constructor(
+    private readonly prismaService: PrismaService,
+    private readonly configService: ConfigService<EnvironmentVariables, true>,
+  ) {}
 
   async recordEvent(input: RecordCircleIntegrationEventInput) {
     await this.prismaService.circleIntegrationEvent.create({
@@ -52,16 +58,44 @@ export class CircleIntegrationEventsService {
         sourceChain: input.sourceChain,
         destinationChain: input.destinationChain,
         assetSymbol: input.assetSymbol,
-        amount: input.amount ?? null,
-        clientReference: input.clientReference ?? null,
-        idempotencyKey: input.idempotencyKey ?? null,
+        amount: null,
+        amountCiphertext: this.sealOptionalString(input.amount),
+        clientReference: null,
+        clientReferenceCiphertext: this.sealOptionalString(
+          input.clientReference,
+        ),
+        idempotencyKey: null,
+        idempotencyKeyCiphertext: this.sealOptionalString(input.idempotencyKey),
         readyToInitiate: input.readyToInitiate,
         verified: input.verified,
         match: input.match ?? null,
         riskLevel: input.riskLevel ?? null,
         recommendation: input.recommendation ?? null,
-        metadata: input.metadata ?? Prisma.JsonNull,
+        metadata: Prisma.JsonNull,
+        metadataCiphertext: this.sealJsonValue(input.metadata),
       },
+    });
+  }
+
+  private sealOptionalString(value: string | null | undefined) {
+    if (!value) {
+      return null;
+    }
+
+    return sealString(value, this.dataEncryptionSecret());
+  }
+
+  private sealJsonValue(value: Prisma.InputJsonValue | undefined) {
+    if (value === undefined) {
+      return null;
+    }
+
+    return sealString(JSON.stringify(value), this.dataEncryptionSecret());
+  }
+
+  private dataEncryptionSecret() {
+    return this.configService.get('DATA_ENCRYPTION_MASTER_SECRET', {
+      infer: true,
     });
   }
 }

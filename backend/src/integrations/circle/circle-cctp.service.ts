@@ -114,7 +114,8 @@ export class CircleCctpService {
     const sourceBurnToken = await this.getUsdcContractAddress(
       preSendVerification.sourceChain,
     );
-    const verifiedRecipientAddress = dto.destinationAddress.trim();
+    const verifiedRecipientAddress =
+      preSendVerification.verifiedRecipientAddress;
     const finality = dto.finality ?? 'FAST';
     const minFinalityThreshold = finality === 'FAST' ? 1000 : 2000;
     const encodedMintRecipient = this.encodeEvmAddressToBytes32(

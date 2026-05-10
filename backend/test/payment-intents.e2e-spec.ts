@@ -13,7 +13,7 @@ import {
   RecipientStatus,
   TokenStandard,
 } from '@prisma/client';
-import { randomBytes } from 'node:crypto';
+import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
@@ -29,6 +29,7 @@ const databaseUrl =
   'postgresql://postgres:postgres@localhost:54329/vervet_network?schema=public';
 const adminApiToken = 'payment-intents-admin-token';
 const webhookSigningMasterSecret = 'payment-intents-webhook-secret';
+const encryptedSubmissionMasterSecret = 'test-webhook-signing-secret';
 
 describe('Unified payment intent verification (e2e)', () => {
   let app: INestApplication<App>;
@@ -39,6 +40,8 @@ describe('Unified payment intent verification (e2e)', () => {
     process.env.DATABASE_URL = databaseUrl;
     process.env.ADMIN_API_TOKEN = adminApiToken;
     process.env.WEBHOOK_SIGNING_MASTER_SECRET = webhookSigningMasterSecret;
+    process.env.ENCRYPTED_SUBMISSION_MASTER_SECRET =
+      encryptedSubmissionMasterSecret;
     process.env.BLIND_INDEX_MASTER_SECRET = webhookSigningMasterSecret;
     process.env.WEBHOOK_DELIVERY_PROCESSOR_ENABLED = 'false';
 
@@ -85,8 +88,10 @@ describe('Unified payment intent verification (e2e)', () => {
     }
   });
 
-  it('verifies a generic transfer intent with one normalized response', async () => {
-    const requester = await createRequesterPartner();
+  it('uses the partner default policy profile for a generic transfer intent', async () => {
+    const requester = await createRequesterPartner({
+      defaultPaymentPolicyProfile: 'STRICT',
+    });
     const network = await ensureUsdcCorridor({
       chainSlug: 'base',
       chainDisplayName: 'Base',
@@ -174,9 +179,9 @@ describe('Unified payment intent verification (e2e)', () => {
         readyToSend: true,
         recommendation: 'safe_to_send',
         policyDecision: expect.objectContaining({
-          profile: 'STANDARD',
+          profile: 'STRICT',
           action: 'ALLOW',
-          matchedRules: ['standard.allow_verified_destination'],
+          matchedRules: ['strict.allow_low_risk_verified_destination'],
           requiresReview: false,
         }) as unknown,
       }),
@@ -198,9 +203,9 @@ describe('Unified payment intent verification (e2e)', () => {
         amount: '5.00',
         verified: true,
         policyDecision: {
-          profile: 'STANDARD',
+          profile: 'STRICT',
           action: 'ALLOW',
-          matchedRules: ['standard.allow_verified_destination'],
+          matchedRules: ['strict.allow_low_risk_verified_destination'],
           requiresReview: false,
         },
       }),
@@ -253,7 +258,7 @@ describe('Unified payment intent verification (e2e)', () => {
         asset: 'USDC',
         verified: true,
         policyDecision: expect.objectContaining({
-          profile: 'STANDARD',
+          profile: 'STRICT',
           action: 'ALLOW',
           requiresReview: false,
         }) as unknown,
@@ -350,6 +355,64 @@ describe('Unified payment intent verification (e2e)', () => {
       matchedRules: ['standard.block_unverified_or_high_risk'],
       requiresReview: false,
     });
+  });
+
+  it('accepts encrypted recipient and destination fields for payment intents', async () => {
+    const requester = await createRequesterPartner({
+      enableEncryptedSubmission: true,
+    });
+    const network = await ensureUsdcCorridor({
+      chainSlug: 'base',
+      chainDisplayName: 'Base',
+      contractAddress: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+    });
+    const destinationAddress = '0x5555555555555555555555555555555555550555';
+    const recipientIdentifier = `intent-encrypted-${createUniqueSuffix()}@wallet`;
+
+    await createAttestedDestination({
+      assetNetworkId: network.id,
+      address: destinationAddress,
+      recipientIdentifier,
+    });
+
+    const response = await request(app.getHttpServer())
+      .post('/v1/payment-intents/verify')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .send({
+        intentType: 'GENERIC_TRANSFER',
+        recipientIdentifierEncrypted: encryptField(recipientIdentifier),
+        chain: 'base',
+        asset: 'USDC',
+        destinationAddressEncrypted: encryptField(destinationAddress),
+        amount: '11.00',
+      })
+      .expect(201);
+
+    const payload = readApiObject<{
+      verified: boolean;
+      readyToSend: boolean;
+      policyDecision: {
+        action: string;
+      };
+      receipt: {
+        recipientIdentifierHash: string;
+        destinationAddressHash: string;
+      };
+    }>(response.body as unknown);
+
+    expect(payload).toEqual(
+      expect.objectContaining({
+        verified: true,
+        readyToSend: true,
+        policyDecision: expect.objectContaining({
+          action: 'ALLOW',
+        }) as unknown,
+      }),
+    );
+    expect(payload.receipt.recipientIdentifierHash).not.toBe(
+      recipientIdentifier,
+    );
+    expect(payload.receipt.destinationAddressHash).not.toBe(destinationAddress);
   });
 
   it('verifies an x402 payment intent through the unified endpoint', async () => {
@@ -536,7 +599,12 @@ describe('Unified payment intent verification (e2e)', () => {
     expect(payload.receipt.signature).toMatch(/^v1=[a-f0-9]{64}$/u);
   });
 
-  async function createRequesterPartner() {
+  async function createRequesterPartner(
+    params: {
+      defaultPaymentPolicyProfile?: string;
+      enableEncryptedSubmission?: boolean;
+    } = {},
+  ) {
     const generatedCredential = generateApiCredential();
     const partner = await prismaClient.partner.create({
       data: {
@@ -563,6 +631,19 @@ describe('Unified payment intent verification (e2e)', () => {
       },
     });
     createdPartnerIds.add(partner.id);
+
+    if (
+      params.defaultPaymentPolicyProfile ||
+      params.enableEncryptedSubmission
+    ) {
+      await prismaClient.partnerSecuritySettings.create({
+        data: {
+          partnerId: partner.id,
+          defaultPaymentPolicyProfile: params.defaultPaymentPolicyProfile,
+          enableEncryptedSubmission: params.enableEncryptedSubmission ?? false,
+        },
+      });
+    }
 
     return {
       partnerId: partner.id,
@@ -714,4 +795,30 @@ function readApiObject<T>(value: unknown) {
   const envelope = value as ApiEnvelope<T>;
 
   return envelope.data;
+}
+
+function encryptField(value: string) {
+  const keyId = `test-key-${createUniqueSuffix()}`;
+  const iv = randomBytes(12);
+  const cipher = createCipheriv(
+    'aes-256-gcm',
+    createHash('sha256')
+      .update(
+        `vervet:encrypted-submission:${keyId}:${encryptedSubmissionMasterSecret}`,
+      )
+      .digest(),
+    iv,
+  );
+  const ciphertext = Buffer.concat([
+    cipher.update(value, 'utf8'),
+    cipher.final(),
+  ]);
+  const authTag = cipher.getAuthTag();
+
+  return {
+    alg: 'AES-256-GCM',
+    keyId,
+    iv: iv.toString('base64url'),
+    ciphertext: Buffer.concat([ciphertext, authTag]).toString('base64url'),
+  };
 }

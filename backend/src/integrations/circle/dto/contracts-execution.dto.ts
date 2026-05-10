@@ -1,19 +1,28 @@
+import { Type } from 'class-transformer';
 import {
   IsArray,
   IsIn,
   IsOptional,
   IsString,
   MaxLength,
+  ValidateNested,
 } from 'class-validator';
+import { EncryptedFieldDto } from '../../../common/security/encrypted-field.dto';
 import {
   circleWalletFeeLevels,
   type CircleWalletFeeLevel,
 } from './wallets-transfer.dto';
 
 export class CircleContractsExecutionDto {
+  @IsOptional()
   @IsString()
   @MaxLength(128)
-  recipientIdentifier!: string;
+  recipientIdentifier?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EncryptedFieldDto)
+  recipientIdentifierEncrypted?: EncryptedFieldDto;
 
   @IsString()
   @MaxLength(64)
@@ -24,9 +33,15 @@ export class CircleContractsExecutionDto {
   @MaxLength(32)
   asset?: string;
 
+  @IsOptional()
   @IsString()
   @MaxLength(200)
-  destinationAddress!: string;
+  destinationAddress?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EncryptedFieldDto)
+  destinationAddressEncrypted?: EncryptedFieldDto;
 
   @IsString()
   @MaxLength(200)

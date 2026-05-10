@@ -235,7 +235,7 @@ describe('Request hardening (e2e)', () => {
     });
   });
 
-  it('accepts encrypted recipient identifiers for BYOK-configured partners on the current bridge path', async () => {
+  it('rejects BYOK encrypted recipient identifiers without an encrypted data key', async () => {
     const partner = await createAttestationPartnerContext([
       'attestations:write',
       'resolution:read',
@@ -268,7 +268,7 @@ describe('Request hardening (e2e)', () => {
       customerKeyStatus: 'ACTIVE',
     });
 
-    const response = await request(app.getHttpServer())
+    await request(app.getHttpServer())
       .post('/v1/resolution/resolve')
       .set('Authorization', `Bearer ${partner.credentialSecret}`)
       .send({
@@ -280,21 +280,7 @@ describe('Request hardening (e2e)', () => {
         chain: 'ethereum',
         asset: 'USDC',
       })
-      .expect(201);
-
-    const payload = readApiObject<{
-      verified: boolean;
-      address: string | null;
-      chain: string | null;
-      asset: string | null;
-    }>(response.body as unknown);
-
-    expect(payload).toMatchObject({
-      verified: true,
-      address,
-      chain: 'ethereum',
-      asset: 'USDC',
-    });
+      .expect(400);
   });
 
   it('rejects encrypted recipient identifiers when encrypted submission is disabled', async () => {
@@ -390,7 +376,7 @@ describe('Request hardening (e2e)', () => {
     });
   });
 
-  it('accepts encrypted attestation recipient and address fields for BYOK-configured partners on the current bridge path', async () => {
+  it('rejects BYOK encrypted attestation fields without encrypted data keys', async () => {
     const partner = await createAttestationPartnerContext([
       'attestations:write',
       'resolution:read',
@@ -427,31 +413,7 @@ describe('Request hardening (e2e)', () => {
           'v1',
         ),
       )
-      .expect(201);
-
-    const resolutionResponse = await request(app.getHttpServer())
-      .post('/v1/resolution/resolve')
-      .set('Authorization', `Bearer ${partner.credentialSecret}`)
-      .send({
-        recipientIdentifier,
-        chain: 'ethereum',
-        asset: 'USDC',
-      })
-      .expect(201);
-
-    const resolution = readApiObject<{
-      verified: boolean;
-      address: string | null;
-      chain: string | null;
-      asset: string | null;
-    }>(resolutionResponse.body as unknown);
-
-    expect(resolution).toMatchObject({
-      verified: true,
-      address,
-      chain: 'ethereum',
-      asset: 'USDC',
-    });
+      .expect(400);
   });
 
   it('rejects encrypted attestation recipient and address fields when encrypted submission is disabled', async () => {

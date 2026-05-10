@@ -53,6 +53,55 @@ Circle transfer adapters are environment-aware. Mainnet chains can plan against
 mainnet chains, and Arc Testnet can plan against supported testnet chains such
 as Base Sepolia and Ethereum Sepolia. Mixed mainnet-to-testnet plans are blocked.
 
+## Encrypted Submission And Event Storage
+
+Partners with encrypted submission enabled can send `recipientIdentifier` and
+`destinationAddress` as encrypted envelopes on direct Circle routes:
+
+- `/v1/integrations/circle/pre-send-verification`
+- `/v1/integrations/circle/bridge-kit/transfers`
+- `/v1/integrations/circle/cctp/transfers`
+- `/v1/integrations/circle/gateway/transfers`
+- `/v1/integrations/circle/paymaster/user-operations`
+- `/v1/integrations/circle/wallets/transfers`
+- `/v1/integrations/circle/contracts/executions`
+
+Use `recipientIdentifierEncrypted` and `destinationAddressEncrypted` instead of
+the plaintext fields:
+
+```json
+{
+  "sourceChain": "ethereum",
+  "destinationChain": "base",
+  "asset": "USDC",
+  "recipientIdentifierEncrypted": {
+    "alg": "AES-256-GCM",
+    "keyId": "partner-key-2026-05",
+    "iv": "...",
+    "ciphertext": "...",
+    "encryptedDataKey": "..."
+  },
+  "destinationAddressEncrypted": {
+    "alg": "AES-256-GCM",
+    "keyId": "partner-key-2026-05",
+    "iv": "...",
+    "ciphertext": "...",
+    "encryptedDataKey": "..."
+  },
+  "amount": "25.50"
+}
+```
+
+`encryptedDataKey` is required only for enterprise BYOK partners. Vervet uses
+the partner's configured AWS KMS customer key to decrypt that data key before
+opening the encrypted recipient or destination value.
+
+Circle adapter event rows minimize sensitive fields at rest. Amount,
+client reference, idempotency key, and metadata are written to ciphertext
+companion columns and the plaintext event columns are left empty. Resolution
+logs continue to store recipient/address inputs, response data, and metadata in
+ciphertext companion columns.
+
 ## Bridge Kit
 
 ```http

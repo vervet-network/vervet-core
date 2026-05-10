@@ -1,4 +1,10 @@
-import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import {
+  IsIn,
+  IsObject,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
 
 export class EncryptedFieldDto {
   @IsIn(['AES-256-GCM'])
@@ -29,4 +35,13 @@ export class EncryptedFieldDto {
   @IsString()
   @MaxLength(128)
   blindIndex?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(8192)
+  encryptedDataKey?: string;
+
+  @IsOptional()
+  @IsObject()
+  kmsEncryptionContext?: Record<string, string>;
 }

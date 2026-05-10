@@ -1,6 +1,11 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import type { AuthenticatedPartner } from '../../auth/authenticated-partner.interface';
 import { NormalizationService } from '../../common/normalization/normalization.service';
+import type { EncryptedFieldDto } from '../../common/security/encrypted-field.dto';
+import {
+  EncryptedSubmissionService,
+  type PartnerEncryptedSubmissionPolicy,
+} from '../../common/security/encrypted-submission.service';
 import {
   VerificationReceiptsService,
   type VerificationReceipt,
@@ -55,6 +60,7 @@ export class X402PaymentVerificationService {
     private readonly normalizationService: NormalizationService,
     private readonly resolutionService: ResolutionService,
     private readonly verificationReceiptsService: VerificationReceiptsService,
+    private readonly encryptedSubmissionService: EncryptedSubmissionService,
   ) {}
 
   async verifyPaymentRecipient(
@@ -64,16 +70,43 @@ export class X402PaymentVerificationService {
       idempotencyKey: string | null;
     },
   ): Promise<X402PaymentVerificationResponse> {
-    const paymentRequirements = dto.paymentRequirements ?? {};
-    const paymentPayload = dto.paymentPayload ?? {};
+    const loadEncryptedSubmissionPolicy =
+      this.createEncryptedSubmissionPolicyLoader(
+        context.authenticatedPartner.partnerId,
+      );
+    const paymentRequirements = await this.resolveOptionalRecord(
+      'paymentRequirements',
+      dto.paymentRequirements,
+      dto.paymentRequirementsEncrypted,
+      loadEncryptedSubmissionPolicy,
+    );
+    const paymentPayload = await this.resolveOptionalRecord(
+      'paymentPayload',
+      dto.paymentPayload,
+      dto.paymentPayloadEncrypted,
+      loadEncryptedSubmissionPolicy,
+    );
+    const recipientIdentifier = await this.resolveSensitiveString(
+      'recipientIdentifier',
+      [dto.recipientIdentifier],
+      [dto.recipientIdentifierEncrypted],
+      loadEncryptedSubmissionPolicy,
+      128,
+    );
     const scheme = this.resolveScheme(dto, paymentRequirements, paymentPayload);
     const network = this.resolveNetwork(
       dto,
       paymentRequirements,
       paymentPayload,
     );
-    const payTo = this.resolvePayTo(dto, paymentRequirements);
-    const asset = this.normalizationService.normalizeAssetSymbol(dto.asset);
+    const payTo = await this.resolvePayTo(
+      dto,
+      paymentRequirements,
+      loadEncryptedSubmissionPolicy,
+    );
+    const asset = this.normalizationService.normalizeAssetSymbol(
+      this.resolveString('asset', dto.asset, paymentRequirements.asset),
+    );
     const chain = this.resolveChain(dto.chain, network);
     const amount =
       dto.amount?.trim() ||
@@ -87,7 +120,7 @@ export class X402PaymentVerificationService {
       null;
     const verification = await this.resolutionService.verify(
       {
-        recipientIdentifier: dto.recipientIdentifier,
+        recipientIdentifier,
         chain,
         asset,
         address: payTo,
@@ -105,7 +138,7 @@ export class X402PaymentVerificationService {
       verificationType: 'PAYMENT_RECIPIENT',
       intentType: 'X402_PAYMENT',
       paymentRail: 'X402',
-      recipientIdentifier: dto.recipientIdentifier,
+      recipientIdentifier,
       sourceChain: null,
       destinationChain: chain,
       asset,
@@ -205,18 +238,18 @@ export class X402PaymentVerificationService {
     return network;
   }
 
-  private resolvePayTo(
+  private async resolvePayTo(
     dto: X402PaymentVerificationDto,
     paymentRequirements: Record<string, unknown>,
+    loadEncryptedSubmissionPolicy: () => Promise<PartnerEncryptedSubmissionPolicy>,
   ) {
-    const payTo =
-      dto.payTo?.trim() || this.extractString(paymentRequirements.payTo);
-
-    if (!payTo) {
-      throw new BadRequestException(
-        'payTo is required, either top-level or in paymentRequirements.',
-      );
-    }
+    const payTo = await this.resolveSensitiveString(
+      'payTo',
+      [dto.payTo, paymentRequirements.payTo],
+      [dto.payToEncrypted],
+      loadEncryptedSubmissionPolicy,
+      200,
+    );
 
     this.assertConsistentString(
       'payTo',
@@ -300,5 +333,141 @@ export class X402PaymentVerificationService {
     }
 
     return this.extractString((value as Record<string, unknown>)[key]);
+  }
+
+  private resolveString(fieldName: string, ...values: unknown[]) {
+    const value = values.find(
+      (candidate): candidate is string =>
+        typeof candidate === 'string' && candidate.trim().length > 0,
+    );
+
+    if (!value) {
+      throw new BadRequestException(`${fieldName} is required.`);
+    }
+
+    return value.trim();
+  }
+
+  private async resolveOptionalRecord(
+    fieldName: string,
+    value: Record<string, unknown> | undefined,
+    encryptedValue: EncryptedFieldDto | null | undefined,
+    loadEncryptedSubmissionPolicy: () => Promise<PartnerEncryptedSubmissionPolicy>,
+  ) {
+    if (value !== undefined && encryptedValue) {
+      throw new BadRequestException(
+        `${fieldName} must be submitted either as plaintext or encrypted, not both.`,
+      );
+    }
+
+    if (encryptedValue) {
+      return this.openEncryptedRecord(
+        fieldName,
+        encryptedValue,
+        await loadEncryptedSubmissionPolicy(),
+      );
+    }
+
+    return value ?? {};
+  }
+
+  private async resolveSensitiveString(
+    fieldName: string,
+    values: unknown[],
+    encryptedValues: Array<EncryptedFieldDto | null | undefined>,
+    loadEncryptedSubmissionPolicy: () => Promise<PartnerEncryptedSubmissionPolicy>,
+    maxLength: number,
+  ) {
+    const plainValue = this.extractString(
+      values.find(
+        (candidate) =>
+          typeof candidate === 'string' && candidate.trim().length > 0,
+      ),
+    );
+    const providedEncryptedValues = encryptedValues.filter(
+      (value): value is EncryptedFieldDto =>
+        value !== undefined && value !== null,
+    );
+
+    if (plainValue && providedEncryptedValues.length > 0) {
+      throw new BadRequestException(
+        `${fieldName} must be submitted either as plaintext or encrypted, not both.`,
+      );
+    }
+
+    if (providedEncryptedValues.length > 1) {
+      throw new BadRequestException(
+        `${fieldName} must include only one encrypted value.`,
+      );
+    }
+
+    const value = providedEncryptedValues[0]
+      ? await this.encryptedSubmissionService.openField(
+          providedEncryptedValues[0],
+          await loadEncryptedSubmissionPolicy(),
+          fieldName,
+        )
+      : plainValue;
+
+    if (!value || value.trim().length === 0) {
+      throw new BadRequestException(`${fieldName} is required.`);
+    }
+
+    const trimmedValue = value.trim();
+
+    if (trimmedValue.length > maxLength) {
+      throw new BadRequestException(
+        `${fieldName} must be at most ${maxLength} characters.`,
+      );
+    }
+
+    return trimmedValue;
+  }
+
+  private async openEncryptedRecord(
+    fieldName: string,
+    encryptedValue: EncryptedFieldDto,
+    encryptedSubmissionPolicy: PartnerEncryptedSubmissionPolicy,
+  ) {
+    const serializedValue = await this.encryptedSubmissionService.openField(
+      encryptedValue,
+      encryptedSubmissionPolicy,
+      fieldName,
+    );
+
+    try {
+      const parsedValue = JSON.parse(serializedValue) as unknown;
+
+      if (
+        !parsedValue ||
+        typeof parsedValue !== 'object' ||
+        Array.isArray(parsedValue)
+      ) {
+        throw new Error('Encrypted value did not decode to an object.');
+      }
+
+      return parsedValue as Record<string, unknown>;
+    } catch (error: unknown) {
+      throw new BadRequestException(
+        `${fieldName} encrypted payload must be a JSON object.`,
+        {
+          cause: error,
+        },
+      );
+    }
+  }
+
+  private createEncryptedSubmissionPolicyLoader(partnerId: string) {
+    let encryptedSubmissionPolicyPromise: Promise<PartnerEncryptedSubmissionPolicy> | null =
+      null;
+
+    return () => {
+      if (!encryptedSubmissionPolicyPromise) {
+        encryptedSubmissionPolicyPromise =
+          this.encryptedSubmissionService.getPartnerPolicy(partnerId);
+      }
+
+      return encryptedSubmissionPolicyPromise;
+    };
   }
 }

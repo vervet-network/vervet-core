@@ -31,6 +31,10 @@ import { AuditService } from '../audit/audit.service';
 import { NormalizationService } from '../common/normalization/normalization.service';
 import { hashSecret, verifySecret } from '../common/security/secret-hash.util';
 import type { EnvironmentVariables } from '../config/environment';
+import {
+  paymentPolicyProfiles,
+  type PaymentPolicyProfile,
+} from '../payment-intents/payment-intent-policy.types';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   defaultCredentialScopes,
@@ -136,6 +140,7 @@ const partnerSecuritySettingsSelect = {
   rawVerificationRetentionMode: true,
   rawVerificationRetentionHours: true,
   encryptAuditExports: true,
+  defaultPaymentPolicyProfile: true,
   enterpriseByokEnabled: true,
   customerKeyArn: true,
   customerKeyStatus: true,
@@ -873,6 +878,22 @@ export class PartnersService {
     return this.getOrCreatePartnerSecuritySettings(partnerId);
   }
 
+  async getPartnerDefaultPaymentPolicyProfile(
+    partnerId: string,
+  ): Promise<PaymentPolicyProfile> {
+    const settings =
+      await this.prismaService.partnerSecuritySettings.findUnique({
+        where: {
+          partnerId,
+        },
+        select: {
+          defaultPaymentPolicyProfile: true,
+        },
+      });
+
+    return this.readPaymentPolicyProfile(settings?.defaultPaymentPolicyProfile);
+  }
+
   async updatePartnerSecuritySettings(
     authenticatedPartner: AuthenticatedPartner,
     updatePartnerSecuritySettingsDto: UpdatePartnerSecuritySettingsDto,
@@ -923,6 +944,21 @@ export class PartnersService {
         updatePartnerSecuritySettingsDto.enableEncryptedSubmission;
     }
 
+    if (updatePartnerSecuritySettingsDto.enterpriseByokEnabled !== undefined) {
+      updateData.enterpriseByokEnabled =
+        updatePartnerSecuritySettingsDto.enterpriseByokEnabled;
+    }
+
+    if (updatePartnerSecuritySettingsDto.customerKeyArn !== undefined) {
+      updateData.customerKeyArn =
+        updatePartnerSecuritySettingsDto.customerKeyArn.trim() || null;
+    }
+
+    if (updatePartnerSecuritySettingsDto.customerKeyStatus !== undefined) {
+      updateData.customerKeyStatus =
+        updatePartnerSecuritySettingsDto.customerKeyStatus;
+    }
+
     if (
       updatePartnerSecuritySettingsDto.rawVerificationRetentionMode !==
       undefined
@@ -942,6 +978,27 @@ export class PartnersService {
     if (updatePartnerSecuritySettingsDto.encryptAuditExports !== undefined) {
       updateData.encryptAuditExports =
         updatePartnerSecuritySettingsDto.encryptAuditExports;
+    }
+
+    if (
+      updatePartnerSecuritySettingsDto.defaultPaymentPolicyProfile !== undefined
+    ) {
+      updateData.defaultPaymentPolicyProfile =
+        updatePartnerSecuritySettingsDto.defaultPaymentPolicyProfile;
+    }
+
+    const nextEnterpriseByokEnabled =
+      updatePartnerSecuritySettingsDto.enterpriseByokEnabled ??
+      currentSettings.enterpriseByokEnabled;
+    const nextCustomerKeyArn =
+      updatePartnerSecuritySettingsDto.customerKeyArn !== undefined
+        ? updatePartnerSecuritySettingsDto.customerKeyArn.trim()
+        : currentSettings.customerKeyArn;
+
+    if (nextEnterpriseByokEnabled && !nextCustomerKeyArn) {
+      throw new BadRequestException(
+        'customerKeyArn is required when enterpriseByokEnabled is true.',
+      );
     }
 
     if (Object.keys(updateData).length === 0) {
@@ -982,6 +1039,8 @@ export class PartnersService {
             rawVerificationRetentionHours:
               updatedSettings.rawVerificationRetentionHours,
             encryptAuditExports: updatedSettings.encryptAuditExports,
+            defaultPaymentPolicyProfile:
+              updatedSettings.defaultPaymentPolicyProfile,
             enterpriseByokEnabled: updatedSettings.enterpriseByokEnabled,
             customerKeyStatus: updatedSettings.customerKeyStatus,
           },
@@ -2825,12 +2884,23 @@ export class PartnersService {
             infer: true,
           },
         ),
+        defaultPaymentPolicyProfile: 'STANDARD',
         enterpriseByokEnabled: false,
         customerKeyArn: null,
         customerKeyStatus: null,
       },
       select: partnerSecuritySettingsSelect,
     });
+  }
+
+  private readPaymentPolicyProfile(
+    value: string | null | undefined,
+  ): PaymentPolicyProfile {
+    if (paymentPolicyProfiles.includes(value as PaymentPolicyProfile)) {
+      return value as PaymentPolicyProfile;
+    }
+
+    return 'STANDARD';
   }
 
   private async getPartnerBySlugOrThrow(slug: string) {

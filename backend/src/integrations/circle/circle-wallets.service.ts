@@ -58,7 +58,9 @@ export class CircleWalletsService {
           chain: dto.chain,
           asset: dto.asset,
           recipientIdentifier: dto.recipientIdentifier,
+          recipientIdentifierEncrypted: dto.recipientIdentifierEncrypted,
           destinationAddress: dto.destinationAddress,
+          destinationAddressEncrypted: dto.destinationAddressEncrypted,
         },
         context,
       );
@@ -79,7 +81,7 @@ export class CircleWalletsService {
       idempotencyKey: context.idempotencyKey ?? '<uuid-v4>',
       entitySecretCiphertext:
         dto.entitySecretCiphertext?.trim() ?? '<entity-secret-ciphertext>',
-      destinationAddress: dto.destinationAddress.trim(),
+      destinationAddress: verification.destinationAddress,
       amounts: [amount],
       tokenAddress,
       blockchain: circleChain.circleChainCode,
@@ -112,7 +114,7 @@ export class CircleWalletsService {
           requiresApiKey: true,
         },
         circleChain,
-        verifiedRecipientAddress: dto.destinationAddress.trim(),
+        verifiedRecipientAddress: verification.destinationAddress,
         tokenAddress,
         amount,
         apiReadyPayload: {

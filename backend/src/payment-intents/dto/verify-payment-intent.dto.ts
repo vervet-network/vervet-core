@@ -4,7 +4,10 @@ import {
   IsOptional,
   IsString,
   MaxLength,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
+import { EncryptedFieldDto } from '../../common/security/encrypted-field.dto';
 import { circleTransferProducts } from '../../integrations/circle/dto/pre-send-verification.dto';
 import { paymentPolicyProfiles } from '../payment-intent-policy.types';
 
@@ -20,9 +23,15 @@ export class VerifyPaymentIntentDto {
   @IsIn(paymentIntentTypes)
   intentType!: PaymentIntentType;
 
+  @IsOptional()
   @IsString()
   @MaxLength(128)
-  recipientIdentifier!: string;
+  recipientIdentifier?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EncryptedFieldDto)
+  recipientIdentifierEncrypted?: EncryptedFieldDto;
 
   @IsOptional()
   @IsString()
@@ -50,9 +59,19 @@ export class VerifyPaymentIntentDto {
   destinationAddress?: string;
 
   @IsOptional()
+  @ValidateNested()
+  @Type(() => EncryptedFieldDto)
+  destinationAddressEncrypted?: EncryptedFieldDto;
+
+  @IsOptional()
   @IsString()
   @MaxLength(200)
   payTo?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EncryptedFieldDto)
+  payToEncrypted?: EncryptedFieldDto;
 
   @IsOptional()
   @IsString()
@@ -92,10 +111,25 @@ export class VerifyPaymentIntentDto {
   paymentRequirements?: Record<string, unknown>;
 
   @IsOptional()
+  @ValidateNested()
+  @Type(() => EncryptedFieldDto)
+  paymentRequirementsEncrypted?: EncryptedFieldDto;
+
+  @IsOptional()
   @IsObject()
   paymentPayload?: Record<string, unknown>;
 
   @IsOptional()
+  @ValidateNested()
+  @Type(() => EncryptedFieldDto)
+  paymentPayloadEncrypted?: EncryptedFieldDto;
+
+  @IsOptional()
   @IsObject()
   intent?: Record<string, unknown>;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EncryptedFieldDto)
+  intentEncrypted?: EncryptedFieldDto;
 }

@@ -7,14 +7,18 @@ export interface EncryptedFieldEnvelope {
   ciphertext: string;
   authTag?: string;
   aad?: string;
+  encryptedDataKey?: string;
+  kmsEncryptionContext?: Record<string, string>;
 }
+
+type EncryptedSubmissionSecret = string | Buffer;
 
 const algorithm = 'aes-256-gcm';
 const gcmAuthTagBytes = 16;
 
 export function openEncryptedField(
   envelope: EncryptedFieldEnvelope,
-  masterSecret: string,
+  masterSecret: EncryptedSubmissionSecret,
 ): string {
   if (envelope.alg !== 'AES-256-GCM') {
     throw new Error('Unsupported encrypted field algorithm.');
@@ -71,9 +75,16 @@ export function openEncryptedField(
 }
 
 function deriveEncryptedSubmissionKey(
-  masterSecret: string,
+  masterSecret: EncryptedSubmissionSecret,
   keyId: string,
 ): Buffer {
+  if (Buffer.isBuffer(masterSecret)) {
+    return createHash('sha256')
+      .update(`vervet:encrypted-submission:${keyId}:`)
+      .update(masterSecret)
+      .digest();
+  }
+
   return createHash('sha256')
     .update(`vervet:encrypted-submission:${keyId}:${masterSecret}`)
     .digest();

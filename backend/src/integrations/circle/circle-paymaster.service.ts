@@ -80,7 +80,9 @@ export class CirclePaymasterService {
           chain: dto.chain,
           asset: dto.asset,
           recipientIdentifier: dto.recipientIdentifier,
+          recipientIdentifierEncrypted: dto.recipientIdentifierEncrypted,
           destinationAddress: dto.destinationAddress,
+          destinationAddressEncrypted: dto.destinationAddressEncrypted,
         },
         context,
       );
@@ -122,7 +124,7 @@ export class CirclePaymasterService {
         circleSymbol: paymasterChain.circleSymbol,
         paymasterContractAddress,
         usdcTokenAddress,
-        verifiedRecipientAddress: dto.destinationAddress.trim(),
+        verifiedRecipientAddress: verification.destinationAddress,
         senderAddress,
         amount,
         valueBaseUnits,
@@ -151,7 +153,7 @@ export class CirclePaymasterService {
           {
             to: usdcTokenAddress,
             functionName: 'transfer',
-            args: [dto.destinationAddress.trim(), valueBaseUnits],
+            args: [verification.destinationAddress, valueBaseUnits],
           },
         ],
       },

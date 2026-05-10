@@ -1115,7 +1115,7 @@ export class AttestationsService {
     }
 
     const value = params.encryptedValue
-      ? this.encryptedSubmissionService.openField(
+      ? await this.encryptedSubmissionService.openField(
           params.encryptedValue,
           await params.loadEncryptedSubmissionPolicy(),
           params.fieldLabel,

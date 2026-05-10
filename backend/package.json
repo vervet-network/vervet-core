@@ -10,6 +10,8 @@
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\" \"prisma/**/*.prisma\"",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
+    "sdk:build": "tsc -p sdk/tsconfig.json",
+    "sdk:typecheck": "tsc -p sdk/tsconfig.json --noEmit",
     "db:migrate:dev": "prisma migrate dev",
     "db:migrate:deploy": "prisma migrate deploy",
     "db:push": "prisma db push",
@@ -28,6 +30,7 @@
     "test:e2e": "jest --config ./test/jest-e2e.json"
   },
   "dependencies": {
+    "@aws-sdk/client-kms": "^3.1045.0",
     "@circle-fin/adapter-circle-wallets": "^1.2.9",
     "@circle-fin/app-kit": "^1.5.0",
     "@nestjs/common": "^11.0.1",

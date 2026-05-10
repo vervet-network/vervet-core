@@ -82,6 +82,48 @@ risk signals and recommendation model as Vervet's generic transfer verification.
 the agent route exists so agent integrations can target an explicit pre-payment
 wallet-check endpoint.
 
+## Encrypted Submission
+
+Partners with encrypted submission enabled can send wallet-identifying x402
+fields as encrypted envelopes instead of plaintext. This lets agent platforms
+and resource servers ask Vervet to verify a `payTo` wallet without storing or
+transporting raw destination details through every internal system.
+
+Supported encrypted fields:
+
+- `recipientIdentifierEncrypted`
+- `payToEncrypted`
+- `paymentRequirementsEncrypted`
+- `paymentPayloadEncrypted`
+
+`paymentRequirementsEncrypted` and `paymentPayloadEncrypted` must decrypt to
+JSON objects. `paymentRequirementsEncrypted` can carry `network`, `asset`, and
+`payTo`, so the caller does not need to send those fields separately unless it
+wants them in plaintext.
+
+For enterprise BYOK, include `encryptedDataKey` on each encrypted envelope.
+Vervet decrypts that data key with the partner's configured AWS KMS customer key
+before opening the x402 payment requirement or destination field.
+
+```json
+{
+  "recipientIdentifierEncrypted": {
+    "alg": "AES-256-GCM",
+    "keyId": "partner-key-2026-05",
+    "iv": "...",
+    "ciphertext": "...",
+    "encryptedDataKey": "..."
+  },
+  "paymentRequirementsEncrypted": {
+    "alg": "AES-256-GCM",
+    "keyId": "partner-key-2026-05",
+    "iv": "...",
+    "ciphertext": "...",
+    "encryptedDataKey": "..."
+  }
+}
+```
+
 ## Supported Network Mapping
 
 The adapter currently maps these x402 CAIP-2 networks to Vervet chains:

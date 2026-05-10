@@ -13,7 +13,7 @@ import {
   RecipientStatus,
   TokenStandard,
 } from '@prisma/client';
-import { randomBytes } from 'node:crypto';
+import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
@@ -29,6 +29,7 @@ const databaseUrl =
   'postgresql://postgres:postgres@localhost:54329/vervet_network?schema=public';
 const adminApiToken = 'circle-integration-admin-token';
 const webhookSigningMasterSecret = 'circle-integration-webhook-secret';
+const encryptedSubmissionMasterSecret = 'test-webhook-signing-secret';
 
 describe('Circle integration adapter (e2e)', () => {
   let app: INestApplication<App>;
@@ -39,6 +40,8 @@ describe('Circle integration adapter (e2e)', () => {
     process.env.DATABASE_URL = databaseUrl;
     process.env.ADMIN_API_TOKEN = adminApiToken;
     process.env.WEBHOOK_SIGNING_MASTER_SECRET = webhookSigningMasterSecret;
+    process.env.ENCRYPTED_SUBMISSION_MASTER_SECRET =
+      encryptedSubmissionMasterSecret;
     process.env.BLIND_INDEX_MASTER_SECRET = webhookSigningMasterSecret;
     process.env.WEBHOOK_DELIVERY_PROCESSOR_ENABLED = 'false';
 
@@ -157,10 +160,11 @@ describe('Circle integration adapter (e2e)', () => {
       }),
     );
 
+    const bridgeKitIdempotencyKey = `bridge-kit-${createUniqueSuffix()}`;
     const bridgeKitResponse = await request(app.getHttpServer())
       .post('/v1/integrations/circle/bridge-kit/transfers')
       .set('Authorization', `Bearer ${requester.secret}`)
-      .set('Idempotency-Key', `bridge-kit-${createUniqueSuffix()}`)
+      .set('Idempotency-Key', bridgeKitIdempotencyKey)
       .send({
         sourceChain: sourceNetwork.chain.slug,
         destinationChain: destinationNetwork.chain.slug,
@@ -248,6 +252,41 @@ describe('Circle integration adapter (e2e)', () => {
       status: 'NOT_RUN',
       result: null,
     });
+
+    const bridgeKitEvent =
+      await prismaClient.circleIntegrationEvent.findFirstOrThrow({
+        where: {
+          partnerId: requester.partnerId,
+          product: 'BRIDGE_KIT',
+          eventType: 'BRIDGE_KIT_TRANSFER',
+        },
+        orderBy: {
+          createdAt: 'desc',
+        },
+        select: {
+          amount: true,
+          amountCiphertext: true,
+          clientReference: true,
+          clientReferenceCiphertext: true,
+          idempotencyKey: true,
+          idempotencyKeyCiphertext: true,
+          metadata: true,
+          metadataCiphertext: true,
+        },
+      });
+
+    expect(bridgeKitEvent).toEqual(
+      expect.objectContaining({
+        amount: null,
+        clientReference: null,
+        idempotencyKey: null,
+        metadata: null,
+      }),
+    );
+    expect(bridgeKitEvent.amountCiphertext).toMatch(/^encv1:/u);
+    expect(bridgeKitEvent.clientReferenceCiphertext).toMatch(/^encv1:/u);
+    expect(bridgeKitEvent.idempotencyKeyCiphertext).toMatch(/^encv1:/u);
+    expect(bridgeKitEvent.metadataCiphertext).toMatch(/^encv1:/u);
 
     const cctpResponse = await request(app.getHttpServer())
       .post('/v1/integrations/circle/cctp/transfers')
@@ -428,6 +467,102 @@ describe('Circle integration adapter (e2e)', () => {
 
     expect(corridorAnalytics?.count).toBeGreaterThanOrEqual(3);
     expect(corridorAnalytics?.readyToInitiateCount).toBeGreaterThanOrEqual(3);
+  });
+
+  it('accepts encrypted recipient and destination fields on direct Circle wrappers', async () => {
+    const requester = await createRequesterPartner({
+      enableEncryptedSubmission: true,
+    });
+    const sourceNetwork = await ensureUsdcCorridor({
+      chainSlug: 'ethereum',
+      chainDisplayName: 'Ethereum',
+      contractAddress: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+    });
+    const destinationNetwork = await ensureUsdcCorridor({
+      chainSlug: 'base',
+      chainDisplayName: 'Base',
+      contractAddress: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+    });
+    const destinationAddress = '0x7777777777777777777777777777777777777777';
+    const recipientIdentifier = `circle-encrypted-${createUniqueSuffix()}@wallet`;
+
+    await createAttestedDestination({
+      assetNetworkId: destinationNetwork.id,
+      address: destinationAddress,
+      recipientIdentifier,
+    });
+
+    const cctpResponse = await request(app.getHttpServer())
+      .post('/v1/integrations/circle/cctp/transfers')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .set('Idempotency-Key', `circle-encrypted-cctp-${createUniqueSuffix()}`)
+      .send({
+        sourceChain: sourceNetwork.chain.slug,
+        destinationChain: destinationNetwork.chain.slug,
+        asset: 'USDC',
+        recipientIdentifierEncrypted: encryptField(recipientIdentifier),
+        destinationAddressEncrypted: encryptField(destinationAddress),
+        amount: '3.50',
+        finality: 'FAST',
+      })
+      .expect(201);
+
+    const cctpPayload = readApiObject<{
+      readyToInitiate: boolean;
+      cctp: {
+        verifiedRecipientAddress: string;
+      };
+      verification: {
+        verified: boolean;
+        match: boolean;
+      };
+    }>(cctpResponse.body as unknown);
+
+    expect(cctpPayload.readyToInitiate).toBe(true);
+    expect(cctpPayload.cctp.verifiedRecipientAddress).toBe(destinationAddress);
+    expect(cctpPayload.verification).toEqual(
+      expect.objectContaining({
+        verified: true,
+        match: true,
+      }),
+    );
+
+    const walletsResponse = await request(app.getHttpServer())
+      .post('/v1/integrations/circle/wallets/transfers')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .set(
+        'Idempotency-Key',
+        `circle-encrypted-wallets-${createUniqueSuffix()}`,
+      )
+      .send({
+        chain: destinationNetwork.chain.slug,
+        asset: 'USDC',
+        recipientIdentifierEncrypted: encryptField(recipientIdentifier),
+        destinationAddressEncrypted: encryptField(destinationAddress),
+        walletId: 'wallet-encrypted-1',
+        amount: '3.50',
+      })
+      .expect(201);
+
+    const walletsPayload = readApiObject<{
+      readyToInitiate: boolean;
+      wallets: {
+        verifiedRecipientAddress: string;
+        apiReadyPayload: {
+          body: {
+            destinationAddress: string;
+          };
+        };
+      };
+    }>(walletsResponse.body as unknown);
+
+    expect(walletsPayload.readyToInitiate).toBe(true);
+    expect(walletsPayload.wallets.verifiedRecipientAddress).toBe(
+      destinationAddress,
+    );
+    expect(walletsPayload.wallets.apiReadyPayload.body.destinationAddress).toBe(
+      destinationAddress,
+    );
   });
 
   it('verifies EURC destinations through the generic Vervet verification flow', async () => {
@@ -1111,7 +1246,11 @@ describe('Circle integration adapter (e2e)', () => {
       .expect(400);
   });
 
-  async function createRequesterPartner() {
+  async function createRequesterPartner(
+    params: {
+      enableEncryptedSubmission?: boolean;
+    } = {},
+  ) {
     const generatedCredential = generateApiCredential();
     const partner = await prismaClient.partner.create({
       data: {
@@ -1138,6 +1277,15 @@ describe('Circle integration adapter (e2e)', () => {
       },
     });
     createdPartnerIds.add(partner.id);
+
+    if (params.enableEncryptedSubmission) {
+      await prismaClient.partnerSecuritySettings.create({
+        data: {
+          partnerId: partner.id,
+          enableEncryptedSubmission: true,
+        },
+      });
+    }
 
     return {
       partnerId: partner.id,
@@ -1327,4 +1475,27 @@ function readApiObject<T>(value: unknown) {
   const envelope = value as ApiEnvelope<T>;
 
   return envelope.data;
+}
+
+function encryptField(value: string) {
+  const keyId = 'test-key-1';
+  const key = createHash('sha256')
+    .update(
+      `vervet:encrypted-submission:${keyId}:${encryptedSubmissionMasterSecret}`,
+    )
+    .digest();
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const ciphertext = Buffer.concat([
+    cipher.update(value, 'utf8'),
+    cipher.final(),
+  ]);
+  const authTag = cipher.getAuthTag();
+
+  return {
+    alg: 'AES-256-GCM',
+    keyId,
+    iv: iv.toString('base64url'),
+    ciphertext: Buffer.concat([ciphertext, authTag]).toString('base64url'),
+  };
 }

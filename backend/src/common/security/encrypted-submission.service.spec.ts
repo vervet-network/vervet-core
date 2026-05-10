@@ -17,6 +17,7 @@ describe('EncryptedSubmissionService', () => {
       createConfigServiceMock({
         ENCRYPTED_SUBMISSION_MASTER_SECRET: 'test-master',
       }) as never,
+      createKmsServiceMock() as never,
     );
 
     await expect(service.getPartnerPolicy('partner-1')).resolves.toEqual({
@@ -39,6 +40,7 @@ describe('EncryptedSubmissionService', () => {
       createConfigServiceMock({
         ENCRYPTED_SUBMISSION_MASTER_SECRET: 'test-master',
       }) as never,
+      createKmsServiceMock() as never,
     );
 
     await expect(service.getPartnerPolicy('partner-2')).resolves.toEqual({
@@ -51,12 +53,15 @@ describe('EncryptedSubmissionService', () => {
     });
   });
 
-  it('decrypts BYOK-configured envelopes through the current platform-managed bridge', () => {
+  it('decrypts BYOK-configured envelopes through external KMS data keys', async () => {
+    const kmsDataKey = Buffer.from('external-kms-data-key');
+    const kmsServiceMock = createKmsServiceMock(kmsDataKey);
     const service = new EncryptedSubmissionService(
       createPrismaServiceMock(null) as never,
       createConfigServiceMock({
         ENCRYPTED_SUBMISSION_MASTER_SECRET: 'test-master',
       }) as never,
+      kmsServiceMock as never,
     );
     const policy: PartnerEncryptedSubmissionPolicy = {
       enabled: true,
@@ -67,24 +72,91 @@ describe('EncryptedSubmissionService', () => {
       },
     };
 
-    expect(
+    await expect(
       service.openField(
-        sealForTest('merchant@vervet.test', 'test-master', 'v1'),
+        {
+          ...sealForTest('merchant@vervet.test', kmsDataKey, 'v1'),
+          encryptedDataKey: 'encrypted-data-key',
+          kmsEncryptionContext: {
+            partnerId: 'partner-1',
+          },
+        },
         policy,
         'Recipient identifier',
       ),
-    ).toBe('merchant@vervet.test');
+    ).resolves.toBe('merchant@vervet.test');
+    expect(kmsServiceMock.decryptDataKey).toHaveBeenCalledWith({
+      customerKeyArn: 'arn:aws:kms:us-east-1:123456789012:key/example',
+      encryptedDataKey: 'encrypted-data-key',
+      encryptionContext: {
+        partnerId: 'partner-1',
+      },
+    });
   });
 
-  it('rejects encrypted submission when the partner setting is disabled', () => {
+  it('requires encryptedDataKey for BYOK-configured envelopes', async () => {
     const service = new EncryptedSubmissionService(
       createPrismaServiceMock(null) as never,
       createConfigServiceMock({
         ENCRYPTED_SUBMISSION_MASTER_SECRET: 'test-master',
       }) as never,
+      createKmsServiceMock() as never,
     );
 
-    expect(() =>
+    await expect(
+      service.openField(
+        sealForTest('merchant@vervet.test', 'test-master', 'v1'),
+        {
+          enabled: true,
+          keyProvider: {
+            kind: 'EXTERNAL_KMS',
+            customerKeyArn: 'arn:aws:kms:us-east-1:123456789012:key/example',
+            customerKeyStatus: 'ACTIVE',
+          },
+        },
+        'Recipient identifier',
+      ),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('rejects BYOK-configured envelopes when the customer key is inactive', async () => {
+    const service = new EncryptedSubmissionService(
+      createPrismaServiceMock(null) as never,
+      createConfigServiceMock({
+        ENCRYPTED_SUBMISSION_MASTER_SECRET: 'test-master',
+      }) as never,
+      createKmsServiceMock() as never,
+    );
+
+    await expect(
+      service.openField(
+        {
+          ...sealForTest('merchant@vervet.test', 'test-master', 'v1'),
+          encryptedDataKey: 'encrypted-data-key',
+        },
+        {
+          enabled: true,
+          keyProvider: {
+            kind: 'EXTERNAL_KMS',
+            customerKeyArn: 'arn:aws:kms:us-east-1:123456789012:key/example',
+            customerKeyStatus: 'DISABLED',
+          },
+        },
+        'Recipient identifier',
+      ),
+    ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('rejects encrypted submission when the partner setting is disabled', async () => {
+    const service = new EncryptedSubmissionService(
+      createPrismaServiceMock(null) as never,
+      createConfigServiceMock({
+        ENCRYPTED_SUBMISSION_MASTER_SECRET: 'test-master',
+      }) as never,
+      createKmsServiceMock() as never,
+    );
+
+    await expect(
       service.openField(
         sealForTest('merchant@vervet.test', 'test-master', 'v1'),
         {
@@ -95,18 +167,19 @@ describe('EncryptedSubmissionService', () => {
         },
         'Recipient identifier',
       ),
-    ).toThrow(ForbiddenException);
+    ).rejects.toThrow(ForbiddenException);
   });
 
-  it('wraps undecryptable envelopes as bad requests', () => {
+  it('wraps undecryptable envelopes as bad requests', async () => {
     const service = new EncryptedSubmissionService(
       createPrismaServiceMock(null) as never,
       createConfigServiceMock({
         ENCRYPTED_SUBMISSION_MASTER_SECRET: 'test-master',
       }) as never,
+      createKmsServiceMock() as never,
     );
 
-    expect(() =>
+    await expect(
       service.openField(
         sealForTest('merchant@vervet.test', 'different-master', 'v1'),
         {
@@ -117,9 +190,17 @@ describe('EncryptedSubmissionService', () => {
         },
         'Recipient identifier',
       ),
-    ).toThrow(BadRequestException);
+    ).rejects.toThrow(BadRequestException);
   });
 });
+
+function createKmsServiceMock(
+  dataKey: Buffer = Buffer.from('unused-data-key'),
+) {
+  return {
+    decryptDataKey: jest.fn(() => Promise.resolve(dataKey)),
+  };
+}
 
 function createConfigServiceMock(
   values: Partial<Record<string, boolean | number | string>>,
@@ -144,15 +225,21 @@ function createPrismaServiceMock(
   };
 }
 
-function sealForTest(value: string, masterSecret: string, keyId: string) {
+function sealForTest(
+  value: string,
+  masterSecret: string | Buffer,
+  keyId: string,
+) {
   const iv = randomBytes(12);
-  const cipher = createCipheriv(
-    'aes-256-gcm',
-    createHash('sha256')
-      .update(`vervet:encrypted-submission:${keyId}:${masterSecret}`)
-      .digest(),
-    iv,
-  );
+  const derivedKey = Buffer.isBuffer(masterSecret)
+    ? createHash('sha256')
+        .update(`vervet:encrypted-submission:${keyId}:`)
+        .update(masterSecret)
+        .digest()
+    : createHash('sha256')
+        .update(`vervet:encrypted-submission:${keyId}:${masterSecret}`)
+        .digest();
+  const cipher = createCipheriv('aes-256-gcm', derivedKey, iv);
   const ciphertext = Buffer.concat([
     cipher.update(value, 'utf8'),
     cipher.final(),

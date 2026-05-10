@@ -1,6 +1,11 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import type { AuthenticatedPartner } from '../auth/authenticated-partner.interface';
 import { NormalizationService } from '../common/normalization/normalization.service';
+import type { EncryptedFieldDto } from '../common/security/encrypted-field.dto';
+import {
+  EncryptedSubmissionService,
+  type PartnerEncryptedSubmissionPolicy,
+} from '../common/security/encrypted-submission.service';
 import {
   VerificationReceiptsService,
   type VerificationReceipt,
@@ -21,6 +26,7 @@ import {
   ResolutionService,
   type VerifyResponse,
 } from '../resolution/resolution.service';
+import { PartnersService } from '../partners/partners.service';
 import {
   type PaymentIntentType,
   VerifyPaymentIntentDto,
@@ -75,6 +81,8 @@ export class PaymentIntentsService {
     private readonly x402PaymentVerificationService: X402PaymentVerificationService,
     private readonly verificationReceiptsService: VerificationReceiptsService,
     private readonly paymentIntentPolicyService: PaymentIntentPolicyService,
+    private readonly partnersService: PartnersService,
+    private readonly encryptedSubmissionService: EncryptedSubmissionService,
   ) {}
 
   async verifyPaymentIntent(
@@ -102,10 +110,17 @@ export class PaymentIntentsService {
       idempotencyKey: string | null;
     },
   ) {
-    const intent = this.intentRecord(dto);
-    const recipientIdentifier = this.resolveString(
+    const loadEncryptedSubmissionPolicy =
+      this.createEncryptedSubmissionPolicyLoader(
+        context.authenticatedPartner.partnerId,
+      );
+    const intent = await this.intentRecord(dto, loadEncryptedSubmissionPolicy);
+    const recipientIdentifier = await this.resolveSensitiveString(
       'recipientIdentifier',
-      dto.recipientIdentifier,
+      [dto.recipientIdentifier, intent.recipientIdentifier],
+      [dto.recipientIdentifierEncrypted],
+      loadEncryptedSubmissionPolicy,
+      128,
     );
     const chain = this.normalizationService.normalizeChain(
       this.resolveString('chain', dto.chain, intent.chain),
@@ -113,12 +128,18 @@ export class PaymentIntentsService {
     const asset = this.normalizationService.normalizeAssetSymbol(
       this.resolveString('asset', dto.asset, intent.asset),
     );
-    const destinationAddress = this.resolveString(
+    const destinationAddress = await this.resolveSensitiveString(
       'destinationAddress',
-      dto.destinationAddress,
-      intent.destinationAddress,
-      intent.address,
-      intent.payTo,
+      [
+        dto.destinationAddress,
+        dto.payTo,
+        intent.destinationAddress,
+        intent.address,
+        intent.payTo,
+      ],
+      [dto.destinationAddressEncrypted, dto.payToEncrypted],
+      loadEncryptedSubmissionPolicy,
+      200,
     );
     const amount = this.resolveOptionalString(
       'amount',
@@ -152,7 +173,11 @@ export class PaymentIntentsService {
         ) ?? null,
       ready: verification.verified,
       recommendation: verification.recommendation,
-      policyProfile: this.resolvePolicyProfile(dto),
+      policyProfile: await this.resolvePolicyProfile(
+        dto,
+        intent,
+        context.authenticatedPartner.partnerId,
+      ),
       verification,
       partnerId: context.authenticatedPartner.partnerId,
       source: {
@@ -169,16 +194,41 @@ export class PaymentIntentsService {
       idempotencyKey: string | null;
     },
   ) {
-    const intent = this.intentRecord(dto);
-    const paymentRequirements = this.resolveRecord(
+    const loadEncryptedSubmissionPolicy =
+      this.createEncryptedSubmissionPolicyLoader(
+        context.authenticatedPartner.partnerId,
+      );
+    const intent = await this.intentRecord(dto, loadEncryptedSubmissionPolicy);
+    const paymentRequirements = await this.resolveRecord(
       'paymentRequirements',
-      dto.paymentRequirements,
-      intent.paymentRequirements,
+      [dto.paymentRequirements, intent.paymentRequirements],
+      dto.paymentRequirementsEncrypted,
+      loadEncryptedSubmissionPolicy,
     );
-    const paymentPayload = this.resolveOptionalRecord(
+    const paymentPayload = await this.resolveOptionalRecord(
       'paymentPayload',
-      dto.paymentPayload,
-      intent.paymentPayload,
+      [dto.paymentPayload, intent.paymentPayload],
+      dto.paymentPayloadEncrypted,
+      loadEncryptedSubmissionPolicy,
+    );
+    const recipientIdentifier = await this.resolveSensitiveString(
+      'recipientIdentifier',
+      [dto.recipientIdentifier, intent.recipientIdentifier],
+      [dto.recipientIdentifierEncrypted],
+      loadEncryptedSubmissionPolicy,
+      128,
+    );
+    const payTo = await this.resolveSensitiveString(
+      'payTo',
+      [
+        dto.payTo,
+        dto.destinationAddress,
+        intent.payTo,
+        paymentRequirements.payTo,
+      ],
+      [dto.payToEncrypted, dto.destinationAddressEncrypted],
+      loadEncryptedSubmissionPolicy,
+      200,
     );
     const asset = this.resolveString(
       'asset',
@@ -189,7 +239,7 @@ export class PaymentIntentsService {
     const x402Response =
       await this.x402PaymentVerificationService.verifyPaymentRecipient(
         {
-          recipientIdentifier: dto.recipientIdentifier,
+          recipientIdentifier,
           asset,
           chain: this.resolveOptionalString('chain', dto.chain, intent.chain),
           network: this.resolveOptionalString(
@@ -204,13 +254,7 @@ export class PaymentIntentsService {
             intent.scheme,
             paymentRequirements.scheme,
           ),
-          payTo: this.resolveOptionalString(
-            'payTo',
-            dto.payTo,
-            dto.destinationAddress,
-            intent.payTo,
-            paymentRequirements.payTo,
-          ),
+          payTo,
           amount: this.resolveOptionalString(
             'amount',
             dto.amount,
@@ -237,9 +281,13 @@ export class PaymentIntentsService {
 
     return this.buildResponseFromX402(
       dto.intentType,
-      dto.recipientIdentifier,
+      recipientIdentifier,
       context.authenticatedPartner.partnerId,
-      this.resolvePolicyProfile(dto),
+      await this.resolvePolicyProfile(
+        dto,
+        intent,
+        context.authenticatedPartner.partnerId,
+      ),
       x402Response,
     );
   }
@@ -251,18 +299,34 @@ export class PaymentIntentsService {
       idempotencyKey: string | null;
     },
   ) {
-    const intent = this.intentRecord(dto);
+    const loadEncryptedSubmissionPolicy =
+      this.createEncryptedSubmissionPolicyLoader(
+        context.authenticatedPartner.partnerId,
+      );
+    const intent = await this.intentRecord(dto, loadEncryptedSubmissionPolicy);
     const circleProduct = this.resolveCircleProduct(
       dto.circleProduct,
       intent.circleProduct,
       intent.product,
     );
-    const destinationAddress = this.resolveString(
+    const recipientIdentifier = await this.resolveSensitiveString(
+      'recipientIdentifier',
+      [dto.recipientIdentifier, intent.recipientIdentifier],
+      [dto.recipientIdentifierEncrypted],
+      loadEncryptedSubmissionPolicy,
+      128,
+    );
+    const destinationAddress = await this.resolveSensitiveString(
       'destinationAddress',
-      dto.destinationAddress,
-      dto.payTo,
-      intent.destinationAddress,
-      intent.payTo,
+      [
+        dto.destinationAddress,
+        dto.payTo,
+        intent.destinationAddress,
+        intent.payTo,
+      ],
+      [dto.destinationAddressEncrypted, dto.payToEncrypted],
+      loadEncryptedSubmissionPolicy,
+      200,
     );
     const circleResponse =
       await this.circleIntegrationService.verifyPreSendTransfer(
@@ -281,7 +345,7 @@ export class PaymentIntentsService {
             intent.chain,
           ),
           asset: this.resolveOptionalString('asset', dto.asset, intent.asset),
-          recipientIdentifier: dto.recipientIdentifier,
+          recipientIdentifier,
           destinationAddress,
           amount: this.resolveOptionalString(
             'amount',
@@ -299,9 +363,13 @@ export class PaymentIntentsService {
 
     return this.buildResponseFromCircle(
       dto.intentType,
-      dto.recipientIdentifier,
+      recipientIdentifier,
       context.authenticatedPartner.partnerId,
-      this.resolvePolicyProfile(dto),
+      await this.resolvePolicyProfile(
+        dto,
+        intent,
+        context.authenticatedPartner.partnerId,
+      ),
       destinationAddress,
       circleResponse,
     );
@@ -452,44 +520,87 @@ export class PaymentIntentsService {
     return value as CircleTransferProduct;
   }
 
-  private resolvePolicyProfile(
+  private async resolvePolicyProfile(
     dto: VerifyPaymentIntentDto,
-  ): PaymentPolicyProfile {
+    intent: Record<string, unknown>,
+    partnerId: string,
+  ): Promise<PaymentPolicyProfile> {
     const policyProfile =
       dto.policyProfile ??
-      this.resolveOptionalString(
-        'policyProfile',
-        this.intentRecord(dto).policyProfile,
-      ) ??
-      'STANDARD';
+      this.resolveOptionalString('policyProfile', intent.policyProfile);
 
-    if (
-      !paymentPolicyProfiles.includes(policyProfile as PaymentPolicyProfile)
-    ) {
-      throw new BadRequestException(
-        `policyProfile must be one of: ${paymentPolicyProfiles.join(', ')}.`,
-      );
+    if (policyProfile) {
+      return this.assertPolicyProfile(policyProfile);
     }
 
-    return policyProfile as PaymentPolicyProfile;
+    return this.partnersService.getPartnerDefaultPaymentPolicyProfile(
+      partnerId,
+    );
   }
 
-  private intentRecord(dto: VerifyPaymentIntentDto): Record<string, unknown> {
-    return dto.intent ?? {};
+  private assertPolicyProfile(value: string): PaymentPolicyProfile {
+    if (paymentPolicyProfiles.includes(value as PaymentPolicyProfile)) {
+      return value as PaymentPolicyProfile;
+    }
+
+    throw new BadRequestException(
+      `policyProfile must be one of: ${paymentPolicyProfiles.join(', ')}.`,
+    );
   }
 
-  private resolveRecord(fieldName: string, ...values: unknown[]) {
-    const value = values.find((candidate) => candidate !== undefined);
+  private async intentRecord(
+    dto: VerifyPaymentIntentDto,
+    loadEncryptedSubmissionPolicy: () => Promise<PartnerEncryptedSubmissionPolicy>,
+  ): Promise<Record<string, unknown>> {
+    return this.resolveOptionalRecord(
+      'intent',
+      [dto.intent],
+      dto.intentEncrypted,
+      loadEncryptedSubmissionPolicy,
+    );
+  }
 
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  private async resolveRecord(
+    fieldName: string,
+    values: unknown[],
+    encryptedValue: EncryptedFieldDto | null | undefined,
+    loadEncryptedSubmissionPolicy: () => Promise<PartnerEncryptedSubmissionPolicy>,
+  ) {
+    const value = await this.resolveOptionalRecord(
+      fieldName,
+      values,
+      encryptedValue,
+      loadEncryptedSubmissionPolicy,
+    );
+
+    if (Object.keys(value).length === 0) {
       throw new BadRequestException(`${fieldName} must be an object.`);
     }
 
-    return value as Record<string, unknown>;
+    return value;
   }
 
-  private resolveOptionalRecord(fieldName: string, ...values: unknown[]) {
+  private async resolveOptionalRecord(
+    fieldName: string,
+    values: unknown[],
+    encryptedValue: EncryptedFieldDto | null | undefined,
+    loadEncryptedSubmissionPolicy: () => Promise<PartnerEncryptedSubmissionPolicy>,
+  ) {
     const value = values.find((candidate) => candidate !== undefined);
+
+    if (value !== undefined && encryptedValue) {
+      throw new BadRequestException(
+        `${fieldName} must be submitted either as plaintext or encrypted, not both.`,
+      );
+    }
+
+    if (encryptedValue) {
+      return this.openEncryptedRecord(
+        fieldName,
+        encryptedValue,
+        await loadEncryptedSubmissionPolicy(),
+      );
+    }
 
     if (value === undefined || value === null) {
       return {};
@@ -500,6 +611,101 @@ export class PaymentIntentsService {
     }
 
     return value as Record<string, unknown>;
+  }
+
+  private async resolveSensitiveString(
+    fieldName: string,
+    values: unknown[],
+    encryptedValues: Array<EncryptedFieldDto | null | undefined>,
+    loadEncryptedSubmissionPolicy: () => Promise<PartnerEncryptedSubmissionPolicy>,
+    maxLength: number,
+  ) {
+    const plainValue = this.resolveOptionalString(fieldName, ...values);
+    const providedEncryptedValues = encryptedValues.filter(
+      (value): value is EncryptedFieldDto =>
+        value !== undefined && value !== null,
+    );
+
+    if (plainValue && providedEncryptedValues.length > 0) {
+      throw new BadRequestException(
+        `${fieldName} must be submitted either as plaintext or encrypted, not both.`,
+      );
+    }
+
+    if (providedEncryptedValues.length > 1) {
+      throw new BadRequestException(
+        `${fieldName} must include only one encrypted value.`,
+      );
+    }
+
+    const value = providedEncryptedValues[0]
+      ? await this.encryptedSubmissionService.openField(
+          providedEncryptedValues[0],
+          await loadEncryptedSubmissionPolicy(),
+          fieldName,
+        )
+      : plainValue;
+
+    if (!value || value.trim().length === 0) {
+      throw new BadRequestException(`${fieldName} is required.`);
+    }
+
+    const trimmedValue = value.trim();
+
+    if (trimmedValue.length > maxLength) {
+      throw new BadRequestException(
+        `${fieldName} must be at most ${maxLength} characters.`,
+      );
+    }
+
+    return trimmedValue;
+  }
+
+  private async openEncryptedRecord(
+    fieldName: string,
+    encryptedValue: EncryptedFieldDto,
+    encryptedSubmissionPolicy: PartnerEncryptedSubmissionPolicy,
+  ) {
+    const serializedValue = await this.encryptedSubmissionService.openField(
+      encryptedValue,
+      encryptedSubmissionPolicy,
+      fieldName,
+    );
+
+    try {
+      const parsedValue = JSON.parse(serializedValue) as unknown;
+
+      if (
+        !parsedValue ||
+        typeof parsedValue !== 'object' ||
+        Array.isArray(parsedValue)
+      ) {
+        throw new Error('Encrypted value did not decode to an object.');
+      }
+
+      return parsedValue as Record<string, unknown>;
+    } catch (error: unknown) {
+      throw new BadRequestException(
+        `${fieldName} encrypted payload must be a JSON object.`,
+        {
+          cause: error,
+        },
+      );
+    }
+  }
+
+  private createEncryptedSubmissionPolicyLoader(partnerId: string) {
+    let encryptedSubmissionPolicyPromise: Promise<PartnerEncryptedSubmissionPolicy> | null =
+      null;
+
+    return () => {
+      if (!encryptedSubmissionPolicyPromise) {
+        encryptedSubmissionPolicyPromise =
+          this.encryptedSubmissionService.getPartnerPolicy(partnerId);
+      }
+
+      return encryptedSubmissionPolicyPromise;
+    };
   }
 
   private resolveString(fieldName: string, ...values: unknown[]) {

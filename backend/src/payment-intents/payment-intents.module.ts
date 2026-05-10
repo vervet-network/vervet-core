@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { NormalizationModule } from '../common/normalization/normalization.module';
+import { EncryptedSubmissionModule } from '../common/security/encrypted-submission.module';
 import { VerificationReceiptsModule } from '../common/verification-receipts/verification-receipts.module';
 import { CircleIntegrationModule } from '../integrations/circle/circle-integration.module';
 import { X402IntegrationModule } from '../integrations/x402/x402-integration.module';
@@ -15,6 +16,7 @@ import { PaymentIntentsService } from './payment-intents.service';
     AuthModule,
     PartnersModule,
     NormalizationModule,
+    EncryptedSubmissionModule,
     VerificationReceiptsModule,
     ResolutionModule,
     CircleIntegrationModule,

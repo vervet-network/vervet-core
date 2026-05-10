@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ForbiddenException,
+  HttpException,
   Injectable,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -8,6 +9,7 @@ import type { EnvironmentVariables } from '../../config/environment';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { EncryptedFieldDto } from './encrypted-field.dto';
 import { openEncryptedField } from './encrypted-field.util';
+import { EncryptedSubmissionKmsService } from './encrypted-submission-kms.service';
 
 export type EncryptedSubmissionKeyProvider =
   | {
@@ -29,6 +31,7 @@ export class EncryptedSubmissionService {
   constructor(
     private readonly prismaService: PrismaService,
     private readonly configService: ConfigService<EnvironmentVariables, true>,
+    private readonly encryptedSubmissionKmsService: EncryptedSubmissionKmsService,
   ) {}
 
   async getPartnerPolicy(
@@ -57,22 +60,25 @@ export class EncryptedSubmissionService {
     };
   }
 
-  openField(
+  async openField(
     encryptedValue: EncryptedFieldDto,
     policy: PartnerEncryptedSubmissionPolicy,
     fieldLabel: string,
-  ): string {
+  ): Promise<string> {
     if (!policy.enabled) {
       throw new ForbiddenException(
         'Encrypted submission is not enabled for this partner.',
       );
     }
 
+    const decryptionSecret = await this.resolveDecryptionSecret(
+      policy.keyProvider,
+      encryptedValue,
+      fieldLabel,
+    );
+
     try {
-      return openEncryptedField(
-        encryptedValue,
-        this.resolveDecryptionSecret(policy.keyProvider),
-      );
+      return openEncryptedField(encryptedValue, decryptionSecret);
     } catch (error: unknown) {
       throw new BadRequestException(
         `${fieldLabel} encrypted payload could not be decrypted.`,
@@ -104,31 +110,68 @@ export class EncryptedSubmissionService {
     };
   }
 
-  private resolveDecryptionSecret(
+  private async resolveDecryptionSecret(
     keyProvider: EncryptedSubmissionKeyProvider,
-  ): string {
+    encryptedValue: EncryptedFieldDto,
+    fieldLabel: string,
+  ): Promise<string | Buffer> {
     switch (keyProvider.kind) {
       case 'EXTERNAL_KMS':
-        return this.resolveExternalKmsSecret(keyProvider);
+        return this.resolveExternalKmsSecret(
+          keyProvider,
+          encryptedValue,
+          fieldLabel,
+        );
       case 'PLATFORM_MANAGED':
       default:
         return this.getPlatformManagedSecret();
     }
   }
 
-  private resolveExternalKmsSecret(
+  private async resolveExternalKmsSecret(
     keyProvider: Extract<
       EncryptedSubmissionKeyProvider,
       {
         kind: 'EXTERNAL_KMS';
       }
     >,
-  ): string {
-    void keyProvider;
+    encryptedValue: EncryptedFieldDto,
+    fieldLabel: string,
+  ): Promise<Buffer> {
+    const customerKeyStatus = keyProvider.customerKeyStatus?.trim() ?? null;
 
-    // External KMS decryption plugs in here next; BYOK-configured partners
-    // still bridge through the platform-managed secret until that lands.
-    return this.getPlatformManagedSecret();
+    if (customerKeyStatus && customerKeyStatus !== 'ACTIVE') {
+      throw new ForbiddenException(
+        'Encrypted submission customer key is not active.',
+      );
+    }
+
+    const encryptedDataKey = encryptedValue.encryptedDataKey?.trim();
+
+    if (!encryptedDataKey) {
+      throw new BadRequestException(
+        `${fieldLabel} encrypted payload must include encryptedDataKey for external KMS.`,
+      );
+    }
+
+    try {
+      return await this.encryptedSubmissionKmsService.decryptDataKey({
+        customerKeyArn: keyProvider.customerKeyArn,
+        encryptedDataKey,
+        encryptionContext: encryptedValue.kmsEncryptionContext,
+      });
+    } catch (error: unknown) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+
+      throw new BadRequestException(
+        `${fieldLabel} encrypted data key could not be decrypted.`,
+        {
+          cause: error,
+        },
+      );
+    }
   }
 
   private getPlatformManagedSecret(): string {

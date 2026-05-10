@@ -192,6 +192,80 @@ describe('Partner policy enforcement (e2e)', () => {
       .expect(403);
   });
 
+  it('allows owners to configure the default payment policy profile', async () => {
+    const dashboardSession = await createDashboardSessionContext({
+      role: PartnerUserRole.OWNER,
+      scopes: ['security:read', 'security:write'],
+    });
+
+    const updateResponse = await request(app.getHttpServer())
+      .patch('/v1/partners/me/security-settings')
+      .set('Authorization', `Bearer ${dashboardSession.accessToken}`)
+      .send({
+        defaultPaymentPolicyProfile: 'AGENT_SAFE',
+      })
+      .expect(200);
+
+    expect(
+      readApiObject<{ defaultPaymentPolicyProfile: string }>(
+        updateResponse.body as unknown,
+      ).defaultPaymentPolicyProfile,
+    ).toBe('AGENT_SAFE');
+
+    const readResponse = await request(app.getHttpServer())
+      .get('/v1/partners/me/security-settings')
+      .set('Authorization', `Bearer ${dashboardSession.accessToken}`)
+      .expect(200);
+
+    expect(
+      readApiObject<{ defaultPaymentPolicyProfile: string }>(
+        readResponse.body as unknown,
+      ).defaultPaymentPolicyProfile,
+    ).toBe('AGENT_SAFE');
+  });
+
+  it('allows owners to configure enterprise BYOK key metadata', async () => {
+    const dashboardSession = await createDashboardSessionContext({
+      role: PartnerUserRole.OWNER,
+      scopes: ['security:read', 'security:write'],
+    });
+
+    await request(app.getHttpServer())
+      .patch('/v1/partners/me/security-settings')
+      .set('Authorization', `Bearer ${dashboardSession.accessToken}`)
+      .send({
+        enterpriseByokEnabled: true,
+      })
+      .expect(400);
+
+    const updateResponse = await request(app.getHttpServer())
+      .patch('/v1/partners/me/security-settings')
+      .set('Authorization', `Bearer ${dashboardSession.accessToken}`)
+      .send({
+        enableEncryptedSubmission: true,
+        enterpriseByokEnabled: true,
+        customerKeyArn: 'arn:aws:kms:us-east-1:123456789012:key/example',
+        customerKeyStatus: 'PENDING_VALIDATION',
+      })
+      .expect(200);
+
+    expect(
+      readApiObject<{
+        enableEncryptedSubmission: boolean;
+        enterpriseByokEnabled: boolean;
+        customerKeyArn: string;
+        customerKeyStatus: string;
+      }>(updateResponse.body as unknown),
+    ).toEqual(
+      expect.objectContaining({
+        enableEncryptedSubmission: true,
+        enterpriseByokEnabled: true,
+        customerKeyArn: 'arn:aws:kms:us-east-1:123456789012:key/example',
+        customerKeyStatus: 'PENDING_VALIDATION',
+      }),
+    );
+  });
+
   it('allows full-attestation-only partners to read registry data and exposes the correct profile label', async () => {
     const partner = await createApiCredentialContext({
       apiConsumerEnabled: false,
