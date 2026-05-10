@@ -55,6 +55,7 @@ export interface CircleBridgeKitTransferResponse {
   asset: 'USDC';
   readyToInitiate: boolean;
   recommendation: string;
+  coverageDecision: unknown;
   verification: unknown;
   bridgeKit: {
     plan: CircleBridgeKitPlan;
@@ -122,6 +123,7 @@ export class CircleBridgeKitService {
       asset: 'USDC',
       readyToInitiate: preSendVerification.readyToInitiate,
       recommendation: preSendVerification.recommendation,
+      coverageDecision: preSendVerification.coverageDecision,
       verification: preSendVerification.verification,
       bridgeKit: {
         plan,

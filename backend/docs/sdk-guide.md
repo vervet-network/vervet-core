@@ -83,6 +83,10 @@ Use coverage discovery before selecting a payment rail or Circle wrapper. EURC
 corridors appear as Vervet verification coverage, while Circle transfer
 products are only listed for corridors currently supported by the wrappers.
 
+Verification responses include `coverageDecision` as the runtime version of this
+check. Use `coverageDecision.blocking` and `coverageDecision.status` to explain
+why a payment was blocked before recipient lookup.
+
 ## x402 Agent Payment Example
 
 ```ts

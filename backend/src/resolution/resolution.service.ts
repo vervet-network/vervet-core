@@ -35,6 +35,10 @@ import {
 } from '../common/security/sealed-data.util';
 import { NormalizationService } from '../common/normalization/normalization.service';
 import type { EnvironmentVariables } from '../config/environment';
+import {
+  CoverageService,
+  type CoverageDecision,
+} from '../coverage-discovery/coverage-discovery.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RecipientsService } from '../recipients/recipients.service';
 import {
@@ -171,6 +175,7 @@ export interface VerifyResponse extends Record<string, Prisma.JsonValue> {
   riskLevel: RiskLevel;
   flags: RiskSignalKind[];
   recommendation: string;
+  coverageDecision: CoverageDecision | null;
 }
 
 export interface BatchVerifyRowResponse extends Record<
@@ -220,6 +225,7 @@ export class ResolutionService {
     private readonly requestHardeningService: RequestHardeningService,
     private readonly encryptedSubmissionService: EncryptedSubmissionService,
     private readonly configService: ConfigService<EnvironmentVariables, true>,
+    private readonly coverageService: CoverageService,
   ) {}
 
   async resolve(
@@ -533,9 +539,75 @@ export class ResolutionService {
       return idempotentResponse;
     }
 
+    const coverageDecision = await this.coverageService.evaluatePaymentCoverage(
+      {
+        chain: lookupInput.chainNormalized,
+        asset: lookupInput.assetSymbolNormalized,
+        rail: 'GENERIC',
+      },
+    );
     const retentionExpiresAt = this.buildRetentionExpiresAt(
       requesterPrivacySettings,
     );
+
+    if (coverageDecision.blocking) {
+      const response =
+        this.buildCoverageBlockedVerifyResponse(coverageDecision);
+
+      try {
+        await this.recordResolutionRequest({
+          queryType: QueryType.VERIFY_ADDRESS,
+          requesterPartnerId: requestContext.authenticatedPartner.partnerId,
+          recipientIdentifier: lookupInput.recipientIdentifierInput,
+          recipientIdentifierNormalized:
+            lookupInput.recipientIdentifierNormalized,
+          platformInput: null,
+          chainInput: lookupInput.chainInput,
+          assetInput: lookupInput.assetInput,
+          address,
+          normalizedAddress,
+          idempotencyKey: requestContext.idempotencyKey,
+          requestFingerprint,
+          retentionExpiresAt,
+          responseData: response,
+          metadata: {
+            lookupDirection: response.lookupDirection,
+            disclosureMode: response.disclosureMode,
+            platform: response.platform,
+            resolutionContext: 'RECIPIENT_CONTEXT',
+            coverageDecision,
+          },
+          usageSource: requestContext.usageSource,
+          lookup: {
+            outcome: ResolutionOutcome.UNVERIFIED,
+            riskLevel: response.riskLevel,
+            recommendation: response.recommendation,
+            flags: response.flags,
+            verified: false,
+            disclosureMode: response.disclosureMode,
+          },
+        });
+      } catch (error: unknown) {
+        const concurrentIdempotentResponse = await this.getStoredVerifyResponse(
+          {
+            partnerId: requestContext.authenticatedPartner.partnerId,
+            idempotencyKey: requestContext.idempotencyKey,
+            requestFingerprint,
+          },
+        );
+
+        if (
+          concurrentIdempotentResponse &&
+          this.isUniqueConstraintError(error)
+        ) {
+          return concurrentIdempotentResponse;
+        }
+
+        throw error;
+      }
+
+      return response;
+    }
 
     const lookupDecision =
       await this.requestHardeningService.evaluateResolutionLookup({
@@ -603,6 +675,7 @@ export class ResolutionService {
       riskLevel,
       flags,
       recommendation,
+      coverageDecision,
     };
 
     try {
@@ -626,6 +699,7 @@ export class ResolutionService {
           disclosureMode: response.disclosureMode,
           platform: response.platform,
           resolutionContext: 'RECIPIENT_CONTEXT',
+          coverageDecision,
         },
         usageSource: requestContext.usageSource,
         lookup: {
@@ -651,6 +725,23 @@ export class ResolutionService {
     }
 
     return response;
+  }
+
+  private buildCoverageBlockedVerifyResponse(
+    coverageDecision: CoverageDecision,
+  ): VerifyResponse {
+    return {
+      lookupDirection: 'TRANSFER_VERIFICATION',
+      disclosureMode: 'VERIFICATION_ONLY',
+      match: false,
+      verified: false,
+      recipientDisplayName: null,
+      platform: null,
+      riskLevel: RiskLevel.HIGH,
+      flags: [RiskSignalKind.UNSUPPORTED_ASSET_NETWORK],
+      recommendation: coverageDecision.status,
+      coverageDecision,
+    };
   }
 
   async batchVerify(
@@ -1911,6 +2002,7 @@ export class ResolutionService {
         riskLevel,
         flags,
         recommendation,
+        coverageDecision: null,
       },
     };
   }

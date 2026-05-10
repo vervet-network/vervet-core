@@ -17,6 +17,7 @@ export interface CirclePaymasterUserOperationResponse {
   asset: 'USDC';
   readyToInitiate: boolean;
   recommendation: string;
+  coverageDecision: unknown;
   verification: unknown;
   paymaster: {
     protocol: 'ERC_4337_TOKEN_PAYMASTER';
@@ -83,6 +84,7 @@ export class CirclePaymasterService {
           recipientIdentifierEncrypted: dto.recipientIdentifierEncrypted,
           destinationAddress: dto.destinationAddress,
           destinationAddressEncrypted: dto.destinationAddressEncrypted,
+          circleProduct: 'PAYMASTER',
         },
         context,
       );
@@ -116,6 +118,7 @@ export class CirclePaymasterService {
       recommendation: verification.verification.verified
         ? 'prepare_user_operation'
         : verification.verification.recommendation,
+      coverageDecision: verification.coverageDecision,
       verification: verification.verification,
       paymaster: {
         protocol: 'ERC_4337_TOKEN_PAYMASTER',

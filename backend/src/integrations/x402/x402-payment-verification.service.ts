@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { RiskLevel, RiskSignalKind } from '@prisma/client';
 import type { AuthenticatedPartner } from '../../auth/authenticated-partner.interface';
 import { NormalizationService } from '../../common/normalization/normalization.service';
 import type { EncryptedFieldDto } from '../../common/security/encrypted-field.dto';
@@ -10,6 +11,10 @@ import {
   VerificationReceiptsService,
   type VerificationReceipt,
 } from '../../common/verification-receipts/verification-receipts.service';
+import {
+  CoverageService,
+  type CoverageDecision,
+} from '../../coverage-discovery/coverage-discovery.service';
 import {
   ResolutionService,
   type VerifyResponse,
@@ -36,6 +41,7 @@ export interface X402PaymentVerificationResponse {
   clientReference: string | null;
   readyToAcceptPayment: boolean;
   recommendation: string;
+  coverageDecision: CoverageDecision;
   verification: VerifyResponse;
   receipt: VerificationReceipt;
   x402: {
@@ -61,6 +67,7 @@ export class X402PaymentVerificationService {
     private readonly resolutionService: ResolutionService,
     private readonly verificationReceiptsService: VerificationReceiptsService,
     private readonly encryptedSubmissionService: EncryptedSubmissionService,
+    private readonly coverageService: CoverageService,
   ) {}
 
   async verifyPaymentRecipient(
@@ -114,6 +121,7 @@ export class X402PaymentVerificationService {
       this.resolveString('asset', dto.asset, paymentRequirements.asset),
     );
     const chain = this.resolveChain(dto.chain, network);
+    const normalizedNetwork = normalizeX402Network(network);
     const amount =
       dto.amount?.trim() ||
       this.extractString(paymentRequirements.amount) ||
@@ -124,6 +132,41 @@ export class X402PaymentVerificationService {
       this.extractString(paymentRequirements.resource) ||
       this.extractNestedString(paymentPayload.resource, 'url') ||
       null;
+    const coverageDecision = await this.coverageService.evaluatePaymentCoverage(
+      {
+        chain,
+        asset,
+        rail: 'X402',
+        x402Network: normalizedNetwork,
+      },
+    );
+    const networkMapping = resolveX402Network(normalizedNetwork);
+
+    if (coverageDecision.blocking) {
+      return this.buildCoverageBlockedResponse({
+        context,
+        recipientIdentifier,
+        scheme,
+        network: normalizedNetwork,
+        chain,
+        asset,
+        payTo,
+        amount,
+        resource,
+        clientReference: dto.clientReference?.trim() || null,
+        paymentRequirement: {
+          scheme,
+          network: normalizedNetwork,
+          payTo,
+          asset,
+          amount,
+          resource,
+        },
+        networkMapping,
+        coverageDecision,
+      });
+    }
+
     const verification = await this.resolutionService.verify(
       {
         recipientIdentifier,
@@ -142,8 +185,6 @@ export class X402PaymentVerificationService {
       },
     );
     const readyToAcceptPayment = verification.verified;
-    const normalizedNetwork = normalizeX402Network(network);
-    const networkMapping = resolveX402Network(normalizedNetwork);
     const recommendation = readyToAcceptPayment
       ? 'accept_x402_payment'
       : verification.recommendation;
@@ -178,6 +219,7 @@ export class X402PaymentVerificationService {
       clientReference: dto.clientReference?.trim() || null,
       readyToAcceptPayment,
       recommendation,
+      coverageDecision,
       verification,
       receipt,
       x402: {
@@ -193,6 +235,85 @@ export class X402PaymentVerificationService {
         nextAction: readyToAcceptPayment
           ? 'verify_or_settle_payment_payload'
           : 'reject_or_refresh_payment_requirement',
+      },
+    };
+  }
+
+  private buildCoverageBlockedResponse(params: {
+    context: {
+      authenticatedPartner: AuthenticatedPartner;
+      idempotencyKey: string | null;
+    };
+    recipientIdentifier: string;
+    scheme: string;
+    network: string;
+    chain: string;
+    asset: string;
+    payTo: string;
+    amount: string | null;
+    resource: string | null;
+    clientReference: string | null;
+    paymentRequirement: {
+      scheme: string;
+      network: string;
+      payTo: string;
+      asset: string;
+      amount: string | null;
+      resource: string | null;
+    };
+    networkMapping: X402NetworkMapping | null;
+    coverageDecision: CoverageDecision;
+  }): X402PaymentVerificationResponse {
+    const verification: VerifyResponse = {
+      lookupDirection: 'TRANSFER_VERIFICATION',
+      disclosureMode: 'VERIFICATION_ONLY',
+      match: false,
+      verified: false,
+      recipientDisplayName: null,
+      platform: null,
+      riskLevel: RiskLevel.HIGH,
+      flags: [RiskSignalKind.UNSUPPORTED_ASSET_NETWORK],
+      recommendation: params.coverageDecision.status,
+      coverageDecision: params.coverageDecision,
+    };
+    const receipt = this.verificationReceiptsService.issueReceipt({
+      partnerId: params.context.authenticatedPartner.partnerId,
+      verificationType: 'PAYMENT_RECIPIENT',
+      intentType: 'X402_PAYMENT',
+      paymentRail: 'X402',
+      recipientIdentifier: params.recipientIdentifier,
+      sourceChain: null,
+      destinationChain: params.chain,
+      asset: params.asset,
+      destinationAddress: params.payTo,
+      amount: params.amount,
+      clientReference: params.clientReference,
+      verified: false,
+      riskLevel: verification.riskLevel,
+      recommendation: params.coverageDecision.status,
+    });
+
+    return {
+      integration: 'X402',
+      protocol: 'x402',
+      verificationType: 'PAYMENT_RECIPIENT',
+      scheme: params.scheme,
+      network: params.network,
+      chain: params.chain,
+      asset: params.asset,
+      payTo: params.payTo,
+      amount: params.amount,
+      resource: params.resource,
+      clientReference: params.clientReference,
+      readyToAcceptPayment: false,
+      recommendation: params.coverageDecision.status,
+      coverageDecision: params.coverageDecision,
+      verification,
+      receipt,
+      x402: {
+        networkMapping: params.networkMapping,
+        paymentRequirement: params.paymentRequirement,
+        nextAction: 'reject_or_refresh_payment_requirement',
       },
     };
   }

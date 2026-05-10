@@ -254,6 +254,71 @@ describe('x402 integration adapter (e2e)', () => {
     expect(usageSourceLog.sourceIntentType).toBe('X402_PAYMENT');
   });
 
+  it('returns an x402 coverage decision before accepting an unsupported asset', async () => {
+    const requester = await createRequesterPartner();
+
+    const response = await request(app.getHttpServer())
+      .post('/v1/integrations/x402/payments/verify')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .send({
+        recipientIdentifier: `x402-unsupported-${createUniqueSuffix()}@merchant`,
+        paymentRequirements: {
+          scheme: 'exact',
+          network: 'eip155:8453',
+          asset: `NOPE${createUniqueSuffix()}`,
+          payTo: '0x1212121212121212121212121212121212121212',
+          maxAmountRequired: '1000000',
+        },
+      })
+      .expect(201);
+
+    const payload = readApiObject<{
+      readyToAcceptPayment: boolean;
+      recommendation: string;
+      coverageDecision: {
+        status: string;
+        blocking: boolean;
+        rail: string;
+        chain: string;
+      };
+      verification: {
+        verified: boolean;
+        recommendation: string;
+        coverageDecision: {
+          status: string;
+        };
+      };
+      x402: {
+        nextAction: string;
+      };
+    }>(response.body as unknown);
+
+    expect(payload).toEqual(
+      expect.objectContaining({
+        readyToAcceptPayment: false,
+        recommendation: 'unsupported_asset',
+        coverageDecision: expect.objectContaining({
+          status: 'unsupported_asset',
+          blocking: true,
+          rail: 'X402',
+          chain: 'base',
+        }) as unknown,
+      }),
+    );
+    expect(payload.verification).toEqual(
+      expect.objectContaining({
+        verified: false,
+        recommendation: 'unsupported_asset',
+        coverageDecision: expect.objectContaining({
+          status: 'unsupported_asset',
+        }) as unknown,
+      }),
+    );
+    expect(payload.x402.nextAction).toBe(
+      'reject_or_refresh_payment_requirement',
+    );
+  });
+
   it('accepts encrypted x402 recipient and payment requirement payloads', async () => {
     const requester = await createRequesterPartner({
       enableEncryptedSubmission: true,

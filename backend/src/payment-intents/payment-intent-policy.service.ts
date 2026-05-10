@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { CoverageDecision } from '../coverage-discovery/coverage-discovery.service';
 import {
   type PaymentIntentPolicyDecision,
   type PaymentPolicyAction,
@@ -13,6 +14,7 @@ interface PaymentIntentPolicyEvaluationInput {
   riskLevel: string;
   recommendation: string;
   flags: string[];
+  coverageDecision?: CoverageDecision | null;
 }
 
 @Injectable()
@@ -34,6 +36,12 @@ export class PaymentIntentPolicyService {
   private evaluateStandardPolicy(
     input: PaymentIntentPolicyEvaluationInput,
   ): PaymentIntentPolicyDecision {
+    const coverageBlock = this.evaluateCoverageBlock(input);
+
+    if (coverageBlock) {
+      return coverageBlock;
+    }
+
     if (this.hasManualReviewSignal(input)) {
       return this.buildDecision({
         profile: input.profile,
@@ -66,6 +74,12 @@ export class PaymentIntentPolicyService {
   private evaluateStrictPolicy(
     input: PaymentIntentPolicyEvaluationInput,
   ): PaymentIntentPolicyDecision {
+    const coverageBlock = this.evaluateCoverageBlock(input);
+
+    if (coverageBlock) {
+      return coverageBlock;
+    }
+
     if (this.hasManualReviewSignal(input) || input.riskLevel === 'MEDIUM') {
       return this.buildDecision({
         profile: input.profile,
@@ -103,6 +117,12 @@ export class PaymentIntentPolicyService {
   private evaluateAgentSafePolicy(
     input: PaymentIntentPolicyEvaluationInput,
   ): PaymentIntentPolicyDecision {
+    const coverageBlock = this.evaluateCoverageBlock(input);
+
+    if (coverageBlock) {
+      return coverageBlock;
+    }
+
     if (
       input.paymentRail === 'X402' &&
       (!input.verified ||
@@ -154,6 +174,19 @@ export class PaymentIntentPolicyService {
       input.riskLevel === 'CRITICAL' ||
       input.flags.includes('MULTIPLE_ACTIVE_DESTINATIONS')
     );
+  }
+
+  private evaluateCoverageBlock(input: PaymentIntentPolicyEvaluationInput) {
+    if (!input.coverageDecision?.blocking) {
+      return null;
+    }
+
+    return this.buildDecision({
+      profile: input.profile,
+      action: 'BLOCK',
+      matchedRules: ['coverage.block_unavailable_corridor'],
+      reason: input.coverageDecision.reason,
+    });
   }
 
   private isHighRisk(input: PaymentIntentPolicyEvaluationInput) {

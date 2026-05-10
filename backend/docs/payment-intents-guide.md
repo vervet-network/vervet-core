@@ -125,9 +125,17 @@ The unified response includes:
 - `destinationChain`, `asset`, `destinationAddress`, and optional amount
 - `verified` and `readyToSend`
 - Vervet risk fields: `riskLevel`, `flags`, and `recommendation`
+- `coverageDecision`, which explains whether the chain/asset/rail is
+  `supported`, `verification_only`, `unsupported_chain`, `unsupported_asset`,
+  `unsupported_corridor`, `requires_memo`, or `testnet_only`
 - `policyDecision` with `ALLOW`, `REVIEW`, or `BLOCK`
 - a signed `receipt` with hashed recipient/address fields for downstream audit
 - rail-specific detail under `source.response`
+
+Coverage blocks are evaluated before recipient lookup. If the requested
+chain/asset/rail is not ready, `readyToSend` is `false`, `recommendation`
+matches the coverage status, and the policy decision blocks with
+`coverage.block_unavailable_corridor`.
 
 `readyToSend: true` means the payment destination matched the intended
 recipient under the selected rail. A false value means the caller should block,

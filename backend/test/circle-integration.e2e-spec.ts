@@ -133,6 +133,18 @@ describe('Circle integration adapter (e2e)', () => {
       asset: string;
       readyToInitiate: boolean;
       recommendation: string;
+      coverageDecision: {
+        source: {
+          status: string;
+          rail: string;
+          circleProduct: string;
+        };
+        destination: {
+          status: string;
+          rail: string;
+          circleProduct: string;
+        };
+      };
       verification: {
         verified: boolean;
         match: boolean;
@@ -150,6 +162,18 @@ describe('Circle integration adapter (e2e)', () => {
         asset: 'USDC',
         readyToInitiate: true,
         recommendation: 'initiate_circle_transfer',
+        coverageDecision: {
+          source: expect.objectContaining({
+            status: 'supported',
+            rail: 'CIRCLE',
+            circleProduct: 'BRIDGE_KIT',
+          }) as unknown,
+          destination: expect.objectContaining({
+            status: 'supported',
+            rail: 'CIRCLE',
+            circleProduct: 'BRIDGE_KIT',
+          }) as unknown,
+        },
       }),
     );
     expect(payload.verification).toEqual(

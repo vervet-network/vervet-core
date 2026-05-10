@@ -16,6 +16,7 @@ export interface CircleWalletsTransferResponse {
   asset: 'USDC';
   readyToInitiate: boolean;
   recommendation: string;
+  coverageDecision: unknown;
   verification: unknown;
   wallets: {
     endpoint: {
@@ -61,6 +62,7 @@ export class CircleWalletsService {
           recipientIdentifierEncrypted: dto.recipientIdentifierEncrypted,
           destinationAddress: dto.destinationAddress,
           destinationAddressEncrypted: dto.destinationAddressEncrypted,
+          circleProduct: 'WALLETS',
         },
         context,
       );
@@ -106,6 +108,7 @@ export class CircleWalletsService {
       recommendation: verification.verification.verified
         ? 'create_circle_wallet_transfer'
         : verification.verification.recommendation,
+      coverageDecision: verification.coverageDecision,
       verification: verification.verification,
       wallets: {
         endpoint: {

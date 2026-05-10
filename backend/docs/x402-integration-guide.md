@@ -78,6 +78,10 @@ recipient, chain, and asset.
 Successful verification returns `readyToAcceptPayment: true` and
 `recommendation: "accept_x402_payment"`. Failed verification returns the same
 risk signals and recommendation model as Vervet's generic transfer verification.
+Every response includes `coverageDecision`; unsupported assets, unmapped
+networks, inactive corridors, and memo-required corridors return
+`readyToAcceptPayment: false` before facilitator verification or settlement is
+attempted.
 `/agent-payments/verify` and `/payments/verify` use the same verification logic;
 the agent route exists so agent integrations can target an explicit pre-payment
 wallet-check endpoint.

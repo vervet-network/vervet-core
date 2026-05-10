@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { AuthModule } from '../../auth/auth.module';
 import { NormalizationModule } from '../../common/normalization/normalization.module';
 import { EncryptedSubmissionModule } from '../../common/security/encrypted-submission.module';
+import { CoverageModule } from '../../coverage-discovery/coverage-discovery.module';
 import { PartnersModule } from '../../partners/partners.module';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { ResolutionModule } from '../../resolution/resolution.module';
@@ -21,6 +22,7 @@ import { CircleWalletsService } from './circle-wallets.service';
     AuthModule,
     PartnersModule,
     PrismaModule,
+    CoverageModule,
     NormalizationModule,
     EncryptedSubmissionModule,
     ResolutionModule,

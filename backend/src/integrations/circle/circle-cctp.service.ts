@@ -70,6 +70,7 @@ export interface CircleCctpTransferResponse {
   asset: 'USDC';
   readyToInitiate: boolean;
   recommendation: string;
+  coverageDecision: unknown;
   verification: unknown;
   cctp: CircleCctpPlan;
 }
@@ -134,6 +135,7 @@ export class CircleCctpService {
       asset: 'USDC',
       readyToInitiate: preSendVerification.readyToInitiate,
       recommendation: preSendVerification.recommendation,
+      coverageDecision: preSendVerification.coverageDecision,
       verification: preSendVerification.verification,
       cctp: {
         protocol: 'CCTP_V2',

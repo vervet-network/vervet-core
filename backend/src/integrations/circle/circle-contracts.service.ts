@@ -16,6 +16,7 @@ export interface CircleContractsExecutionResponse {
   asset: 'USDC';
   readyToInitiate: boolean;
   recommendation: string;
+  coverageDecision: unknown;
   verification: unknown;
   contracts: {
     endpoint: {
@@ -71,6 +72,7 @@ export class CircleContractsService {
           recipientIdentifierEncrypted: dto.recipientIdentifierEncrypted,
           destinationAddress: dto.destinationAddress,
           destinationAddressEncrypted: dto.destinationAddressEncrypted,
+          circleProduct: 'CONTRACTS',
         },
         context,
       );
@@ -118,6 +120,7 @@ export class CircleContractsService {
       recommendation: verification.verification.verified
         ? 'create_circle_contract_execution'
         : verification.verification.recommendation,
+      coverageDecision: verification.coverageDecision,
       verification: verification.verification,
       contracts: {
         endpoint: {

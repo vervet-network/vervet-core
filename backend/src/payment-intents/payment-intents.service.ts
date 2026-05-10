@@ -10,6 +10,7 @@ import {
   VerificationReceiptsService,
   type VerificationReceipt,
 } from '../common/verification-receipts/verification-receipts.service';
+import type { CoverageDecision } from '../coverage-discovery/coverage-discovery.service';
 import {
   CircleIntegrationService,
   type CirclePreSendVerificationResponse,
@@ -62,6 +63,7 @@ export interface PaymentIntentVerificationResponse {
   recommendation: string;
   riskLevel: string;
   flags: string[];
+  coverageDecision: CoverageDecision | null;
   policyDecision: PaymentIntentPolicyDecision;
   verification: VerifyResponse;
   receipt: VerificationReceipt;
@@ -417,6 +419,7 @@ export class PaymentIntentsService {
       clientReference: sourceResponse.clientReference,
       ready: sourceResponse.readyToAcceptPayment,
       recommendation: sourceResponse.recommendation,
+      coverageDecision: sourceResponse.coverageDecision,
       policyProfile,
       verification: sourceResponse.verification,
       partnerId,
@@ -447,6 +450,7 @@ export class PaymentIntentsService {
       clientReference: sourceResponse.clientReference,
       ready: sourceResponse.readyToInitiate,
       recommendation: sourceResponse.recommendation,
+      coverageDecision: sourceResponse.coverageDecision.destination,
       policyProfile,
       verification: sourceResponse.verification,
       partnerId,
@@ -469,19 +473,27 @@ export class PaymentIntentsService {
     clientReference: string | null;
     ready: boolean;
     recommendation: string;
+    coverageDecision?: CoverageDecision | null;
     policyProfile: PaymentPolicyProfile;
     verification: VerifyResponse;
     partnerId: string;
     source: PaymentIntentSource;
   }): PaymentIntentVerificationResponse {
+    const coverageDecision =
+      params.coverageDecision ?? params.verification.coverageDecision ?? null;
+    const readyToSend = params.ready && !coverageDecision?.blocking;
+    const recommendation = coverageDecision?.blocking
+      ? coverageDecision.status
+      : params.recommendation;
     const policyDecision = this.paymentIntentPolicyService.evaluate({
       profile: params.policyProfile,
       paymentRail: params.paymentRail,
       verified: params.verification.verified,
-      readyToSend: params.ready,
+      readyToSend,
       riskLevel: params.verification.riskLevel,
-      recommendation: params.recommendation,
+      recommendation,
       flags: params.verification.flags,
+      coverageDecision,
     });
     const receipt = this.verificationReceiptsService.issueReceipt({
       partnerId: params.partnerId,
@@ -497,7 +509,7 @@ export class PaymentIntentsService {
       clientReference: params.clientReference,
       verified: params.verification.verified,
       riskLevel: params.verification.riskLevel,
-      recommendation: params.recommendation,
+      recommendation,
       policyDecision: {
         profile: policyDecision.profile,
         action: policyDecision.action,
@@ -519,10 +531,11 @@ export class PaymentIntentsService {
       amount: params.amount,
       clientReference: params.clientReference,
       verified: params.verification.verified,
-      readyToSend: params.ready,
-      recommendation: params.recommendation,
+      readyToSend,
+      recommendation,
       riskLevel: params.verification.riskLevel,
       flags: params.verification.flags,
+      coverageDecision,
       policyDecision,
       verification: params.verification,
       receipt,

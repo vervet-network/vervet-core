@@ -6,6 +6,11 @@ import {
   EncryptedSubmissionService,
   type PartnerEncryptedSubmissionPolicy,
 } from '../../common/security/encrypted-submission.service';
+import {
+  CoverageService,
+  type CoverageDecision,
+  type CoverageDecisionCircleProduct,
+} from '../../coverage-discovery/coverage-discovery.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   ResolutionService,
@@ -35,6 +40,10 @@ export interface CirclePreSendVerificationResponse {
   clientReference: string | null;
   readyToInitiate: boolean;
   recommendation: string;
+  coverageDecision: {
+    source: CoverageDecision;
+    destination: CoverageDecision;
+  };
   verification: VerifyResponse;
 }
 
@@ -46,6 +55,7 @@ export class CircleIntegrationService {
     private readonly resolutionService: ResolutionService,
     private readonly circleIntegrationEventsService: CircleIntegrationEventsService,
     private readonly encryptedSubmissionService: EncryptedSubmissionService,
+    private readonly coverageService: CoverageService,
   ) {}
 
   async verifyPreSendTransfer(
@@ -87,6 +97,31 @@ export class CircleIntegrationService {
     const destinationChain = this.normalizationService.normalizeChain(
       dto.destinationChain,
     );
+    const requestedAsset = this.normalizationService.normalizeAssetSymbol(
+      dto.asset ?? 'USDC',
+    );
+    const [sourceCoverageDecision, destinationCoverageDecision] =
+      await Promise.all([
+        this.coverageService.evaluatePaymentCoverage({
+          chain: sourceChain,
+          asset: requestedAsset,
+          rail: 'CIRCLE',
+          circleProduct: product,
+        }),
+        this.coverageService.evaluatePaymentCoverage({
+          chain: destinationChain,
+          asset: requestedAsset,
+          rail: 'CIRCLE',
+          circleProduct: product,
+        }),
+      ]);
+
+    this.assertCoverageDecisionSupported(sourceCoverageDecision, 'source');
+    this.assertCoverageDecisionSupported(
+      destinationCoverageDecision,
+      'destination',
+    );
+
     const asset = this.normalizeCircleAsset(dto.asset);
 
     if (sourceChain === destinationChain && product !== 'GATEWAY') {
@@ -149,6 +184,10 @@ export class CircleIntegrationService {
       recommendation: verification.verified
         ? 'initiate_circle_transfer'
         : verification.recommendation,
+      coverageDecision: {
+        source: sourceCoverageDecision,
+        destination: destinationCoverageDecision,
+      },
       verification,
     };
 
@@ -190,6 +229,7 @@ export class CircleIntegrationService {
       recipientIdentifierEncrypted?: EncryptedFieldDto;
       destinationAddress?: string;
       destinationAddressEncrypted?: EncryptedFieldDto;
+      circleProduct?: CoverageDecisionCircleProduct;
     },
     context: {
       authenticatedPartner: AuthenticatedPartner;
@@ -219,6 +259,20 @@ export class CircleIntegrationService {
       loadEncryptedSubmissionPolicy,
     );
     const chain = this.normalizeChain(params.chain);
+    const requestedAsset = this.normalizationService.normalizeAssetSymbol(
+      params.asset ?? 'USDC',
+    );
+    const coverageDecision = await this.coverageService.evaluatePaymentCoverage(
+      {
+        chain,
+        asset: requestedAsset,
+        rail: 'CIRCLE',
+        circleProduct: params.circleProduct ?? null,
+      },
+    );
+
+    this.assertCoverageDecisionSupported(coverageDecision, 'destination');
+
     const asset = this.normalizeUsdcAsset(params.asset);
 
     await this.assertSupportedStablecoinCorridor(chain, asset, 'destination');
@@ -246,6 +300,7 @@ export class CircleIntegrationService {
       asset,
       recipientIdentifier,
       destinationAddress,
+      coverageDecision,
       verification,
     };
   }
@@ -279,6 +334,21 @@ export class CircleIntegrationService {
     }
 
     return contractAddress;
+  }
+
+  private assertCoverageDecisionSupported(
+    coverageDecision: CoverageDecision,
+    role: 'source' | 'destination',
+  ) {
+    if (!coverageDecision.blocking) {
+      return;
+    }
+
+    throw new BadRequestException({
+      message: `${role} coverage is not ready: ${coverageDecision.reason}`,
+      coverageDecision,
+      role,
+    });
   }
 
   private normalizeCircleAsset(asset: string | undefined): 'USDC' {

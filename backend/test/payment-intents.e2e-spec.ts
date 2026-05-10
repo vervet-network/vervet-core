@@ -371,6 +371,73 @@ describe('Unified payment intent verification (e2e)', () => {
     });
   });
 
+  it('blocks a payment intent before recipient lookup when the corridor is not covered', async () => {
+    const requester = await createRequesterPartner();
+
+    const response = await request(app.getHttpServer())
+      .post('/v1/payment-intents/verify')
+      .set('Authorization', `Bearer ${requester.secret}`)
+      .send({
+        intentType: 'GENERIC_TRANSFER',
+        recipientIdentifier: `unsupported-${createUniqueSuffix()}@wallet`,
+        chain: `unknown-chain-${createUniqueSuffix()}`,
+        asset: 'USDC',
+        destinationAddress: '0x4545454545454545454545454545454545454545',
+        amount: '21.00',
+      })
+      .expect(201);
+
+    const payload = readApiObject<{
+      verified: boolean;
+      readyToSend: boolean;
+      recommendation: string;
+      coverageDecision: {
+        status: string;
+        blocking: boolean;
+        verificationSupported: boolean;
+        rail: string;
+        chain: string;
+        asset: string;
+      };
+      policyDecision: {
+        action: string;
+        matchedRules: string[];
+        reason: string;
+      };
+      verification: {
+        recommendation: string;
+        coverageDecision: {
+          status: string;
+        };
+      };
+    }>(response.body as unknown);
+
+    expect(payload).toEqual(
+      expect.objectContaining({
+        verified: false,
+        readyToSend: false,
+        recommendation: 'unsupported_chain',
+        coverageDecision: expect.objectContaining({
+          status: 'unsupported_chain',
+          blocking: true,
+          verificationSupported: false,
+          rail: 'GENERIC',
+          asset: 'USDC',
+        }) as unknown,
+        policyDecision: expect.objectContaining({
+          action: 'BLOCK',
+          matchedRules: ['coverage.block_unavailable_corridor'],
+        }) as unknown,
+      }),
+    );
+    expect(payload.policyDecision.reason).toContain(
+      'not enabled for Vervet verification coverage',
+    );
+    expect(payload.verification.coverageDecision.status).toBe(
+      'unsupported_chain',
+    );
+  });
+
   it('accepts encrypted recipient and destination fields for payment intents', async () => {
     const requester = await createRequesterPartner({
       enableEncryptedSubmission: true,

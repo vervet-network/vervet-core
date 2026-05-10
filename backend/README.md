@@ -286,6 +286,12 @@ Circle products are listed only when the corridor is supported by the relevant
 wrapper; EURC corridors remain Vervet verification coverage unless a compatible
 Circle transfer rail is exposed.
 
+Verification responses also include `coverageDecision`. This is the runtime
+decision for the requested rail and corridor, with statuses such as
+`supported`, `verification_only`, `unsupported_chain`, `unsupported_asset`,
+`unsupported_corridor`, `requires_memo`, and `testnet_only`. Payment intents use
+that decision before recipient lookup so unsupported routes block clearly.
+
 ## Payment Intent Verification
 
 Unified payment intent verification is available at:
@@ -304,7 +310,8 @@ recipient, chain, and asset?
 
 Responses include a short-lived signed verification receipt with hashed partner,
 recipient, destination, and policy-decision fields for downstream audit/support
-records.
+records. They also include `coverageDecision`, so partners can distinguish a
+bad recipient/address from an unsupported chain, asset, or rail.
 
 Supported `intentType` values:
 
@@ -510,6 +517,11 @@ settles the payment payload. It understands CAIP-2 networks such as
 `eip155:8453` for Base and maps them to Vervet chain slugs before running the
 same `/v1/resolution/verify` engine. This route does not settle x402 payments or
 act as a facilitator.
+
+Direct x402 responses include `coverageDecision`; unsupported assets, unmapped
+networks, or inactive corridors return `readyToAcceptPayment: false` and
+`x402.nextAction: "reject_or_refresh_payment_requirement"` before facilitator
+calls are attempted.
 
 The `agent-payments/verify` alias is the agent-facing route for AI agents that
 need to check an x402 `payTo` wallet before signing or submitting payment.

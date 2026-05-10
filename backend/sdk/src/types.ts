@@ -28,6 +28,34 @@ export type CoverageCircleProduct =
   | 'WALLETS'
   | 'CONTRACTS';
 
+export type CoverageDecisionStatus =
+  | 'supported'
+  | 'verification_only'
+  | 'unsupported_chain'
+  | 'unsupported_asset'
+  | 'unsupported_corridor'
+  | 'requires_memo'
+  | 'testnet_only';
+
+export interface CoverageDecision {
+  status: CoverageDecisionStatus;
+  supported: boolean;
+  blocking: boolean;
+  verificationSupported: boolean;
+  transferSupported: boolean;
+  rail: PaymentRail;
+  chain: string;
+  asset: string;
+  corridorId: string | null;
+  reason: string;
+  flags: string[];
+  memoRequired: boolean;
+  memoLabel: string | null;
+  x402Networks: string[];
+  circleProducts: CoverageCircleProduct[];
+  circleProduct: CoverageCircleProduct | null;
+}
+
 export interface CoverageChain {
   id: string;
   slug: string;
@@ -174,6 +202,7 @@ export interface VervetVerificationResult {
   riskLevel: string;
   recommendation: string;
   flags: string[];
+  coverageDecision?: CoverageDecision | null;
   address?: string;
   chain?: string;
   asset?: string;
@@ -224,6 +253,7 @@ export interface PaymentIntentVerificationResponse {
   recommendation: string;
   riskLevel: string;
   flags: string[];
+  coverageDecision: CoverageDecision | null;
   policyDecision: PaymentIntentPolicyDecision;
   verification: VervetVerificationResult;
   receipt: VerificationReceipt;

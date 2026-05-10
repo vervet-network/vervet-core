@@ -49,6 +49,11 @@ Use `readyToInitiate: true` and `recommendation:
 "initiate_circle_transfer"` as the gate before preparing or initiating a Circle
 transfer.
 
+Circle responses include `coverageDecision` for the source and destination
+corridors. If a chain, asset, or Circle product is only verification coverage,
+the adapter blocks the transfer plan with the relevant coverage status instead
+of returning an SDK/API payload that cannot safely move funds.
+
 Circle transfer adapters are environment-aware. Mainnet chains can plan against
 mainnet chains, and Arc Testnet can plan against supported testnet chains such
 as Base Sepolia and Ethereum Sepolia. Mixed mainnet-to-testnet plans are blocked.

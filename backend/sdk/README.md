@@ -51,6 +51,10 @@ const verification = await vervet.verifyPaymentIntent(
 if (verification.policyDecision.action !== 'ALLOW') {
   throw new Error(verification.policyDecision.reason);
 }
+
+if (verification.coverageDecision?.blocking) {
+  console.log(verification.coverageDecision.status);
+}
 ```
 
 Encrypted-submission partners can pass encrypted envelope fields, such as

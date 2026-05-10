@@ -17,6 +17,8 @@ export type {
   CoverageCircleProduct,
   CoverageCorridor,
   CoverageCorridorQuery,
+  CoverageDecision,
+  CoverageDecisionStatus,
   CoverageMemoPolicy,
   CoverageTokenStandard,
   EnforcementOptions,

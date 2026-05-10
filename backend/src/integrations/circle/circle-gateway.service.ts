@@ -34,6 +34,7 @@ export interface CircleGatewayTransferResponse {
   asset: 'USDC';
   readyToInitiate: boolean;
   recommendation: string;
+  coverageDecision: unknown;
   verification: unknown;
   gateway: {
     protocol: 'GATEWAY';
@@ -190,6 +191,7 @@ export class CircleGatewayService {
       asset: 'USDC',
       readyToInitiate: preSendVerification.readyToInitiate,
       recommendation: preSendVerification.recommendation,
+      coverageDecision: preSendVerification.coverageDecision,
       verification: preSendVerification.verification,
       gateway: {
         protocol: 'GATEWAY',
