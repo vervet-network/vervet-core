@@ -1157,7 +1157,7 @@ export class DataFeedHealthService {
         }),
     );
     const corridorDemandSignals = allCorridorDemandSignals
-      .sort(this.sortDemandSignals)
+      .sort((left, right) => this.sortDemandSignals(left, right))
       .slice(0, limit);
 
     const recipientDemandSignals = Array.from(recipientDemand.values())
@@ -1167,7 +1167,7 @@ export class DataFeedHealthService {
           providerDestinationRecipientKeys,
         }),
       )
-      .sort(this.sortDemandSignals)
+      .sort((left, right) => this.sortDemandSignals(left, right))
       .slice(0, limit);
 
     const unsupportedCorridorRequests = Array.from(

@@ -277,33 +277,43 @@ describe('Data feed health API (e2e)', () => {
     expect(data.summary.totalDemandRequests).toBeGreaterThanOrEqual(3);
     expect(data.summary.knownRecipientDemandRequests).toBeGreaterThanOrEqual(2);
     expect(data.summary.unsupportedCorridorRequests).toBeGreaterThanOrEqual(1);
-    expect(data.corridorDemand).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          chain: corridor.chainSlug,
-          asset: corridor.assetSymbol,
-          requestCount: 2,
-          providerStatus: 'NO_PROVIDER_COVERAGE',
-          recommendedAction: expect.objectContaining({
-            key: 'submit_destination_attestations',
-          }),
-        }),
-      ]),
+    const corridorDemandSignal = data.corridorDemand.find(
+      (signal) =>
+        signal.chain === corridor.chainSlug &&
+        signal.asset === corridor.assetSymbol,
     );
-    expect(data.recipientDemand).toEqual([
-      expect.objectContaining({
-        recipientId: recipient.id,
-        externalRecipientId: recipient.externalRecipientId,
-        displayName: 'Demand Merchant',
-        chain: corridor.chainSlug,
-        asset: corridor.assetSymbol,
-        requestCount: 2,
-        providerDestinationStatus: 'MISSING_DESTINATION',
-        recommendedAction: expect.objectContaining({
-          key: 'attest_recipient_destination',
-        }),
-      }),
-    ]);
+
+    if (!corridorDemandSignal) {
+      throw new Error('Expected corridor demand signal was not returned.');
+    }
+
+    expect(corridorDemandSignal.requestCount).toBe(2);
+    expect(corridorDemandSignal.providerStatus).toBe('NO_PROVIDER_COVERAGE');
+    expect(corridorDemandSignal.recommendedAction.key).toBe(
+      'submit_destination_attestations',
+    );
+
+    expect(data.recipientDemand).toHaveLength(1);
+    const recipientDemandSignal = data.recipientDemand[0];
+
+    if (!recipientDemandSignal) {
+      throw new Error('Expected recipient demand signal was not returned.');
+    }
+
+    expect(recipientDemandSignal.recipientId).toBe(recipient.id);
+    expect(recipientDemandSignal.externalRecipientId).toBe(
+      recipient.externalRecipientId,
+    );
+    expect(recipientDemandSignal.displayName).toBe('Demand Merchant');
+    expect(recipientDemandSignal.chain).toBe(corridor.chainSlug);
+    expect(recipientDemandSignal.asset).toBe(corridor.assetSymbol);
+    expect(recipientDemandSignal.requestCount).toBe(2);
+    expect(recipientDemandSignal.providerDestinationStatus).toBe(
+      'MISSING_DESTINATION',
+    );
+    expect(recipientDemandSignal.recommendedAction.key).toBe(
+      'attest_recipient_destination',
+    );
     expect(JSON.stringify(data)).not.toContain('unknown-');
   });
 
