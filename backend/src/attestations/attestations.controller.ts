@@ -17,6 +17,7 @@ import { RequireCredentialScopes } from '../auth/credential-scopes.decorator';
 import { PartnerApiKeyAuthGuard } from '../auth/partner-api-key-auth.guard';
 import { apiResponse } from '../common/http/api-response';
 import { AttestationsService } from './attestations.service';
+import { CreateAttestationBatchDto } from './dto/create-attestation-batch.dto';
 import { CreateAttestationDto } from './dto/create-attestation.dto';
 import { ListAttestationsDto } from './dto/list-attestations.dto';
 
@@ -95,5 +96,30 @@ export class AttestationsController {
     );
 
     return apiResponse(attestation);
+  }
+
+  @Post('batch')
+  @UseGuards(PartnerApiKeyAuthGuard)
+  @RequireCredentialScopes('attestations:write')
+  @RequirePartnerAccessPolicy({
+    allCapabilities: ['fullAttestationPartnerEnabled'],
+    minOnboardingStage: PartnerOnboardingStage.DATA_MAPPING_IN_PROGRESS,
+  })
+  async createAttestationBatch(
+    @AuthenticatedPartnerContext() authenticatedPartner: AuthenticatedPartner,
+    @Headers('x-request-nonce') requestNonce: string | undefined,
+    @Headers('x-request-timestamp') requestTimestamp: string | undefined,
+    @Body() createAttestationBatchDto: CreateAttestationBatchDto,
+  ) {
+    const batch = await this.attestationsService.createAttestationBatch(
+      createAttestationBatchDto,
+      authenticatedPartner,
+      {
+        requestNonce,
+        requestTimestamp,
+      },
+    );
+
+    return apiResponse(batch);
   }
 }

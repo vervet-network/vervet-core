@@ -31,6 +31,85 @@ Coverage responses describe Vervet generic verification, unified payment
 intent support, x402 network mappings, Circle product wrappers, and memo/tag
 requirements for each active chain/asset corridor.
 
+Data partners can also inspect coverage demand signals from recent unresolved
+verification activity:
+
+```ts
+const demand = await vervet.getCoverageDemandSignals({
+  windowDays: 30,
+  limit: 20,
+});
+
+for (const signal of demand.corridorDemand) {
+  console.log(signal.chain, signal.asset, signal.recommendedAction.key);
+}
+```
+
+## Submit Provider Attestations
+
+Data partners can build the canonical attestation payload, sign it with their
+registered Ed25519 private key, and submit single records or batches. The
+client automatically adds `X-Request-Nonce` and `X-Request-Timestamp`.
+
+```ts
+import { VervetClient, createSignedAttestation } from '@vervet-network/sdk';
+
+const attestation = createSignedAttestation(
+  {
+    partnerSlug: 'acme-pay',
+    keyId: 'acme-key-2026-05',
+    attestationType: 'DESTINATION_ASSIGNMENT',
+    sequenceNumber: 1001,
+    recipientExternalId: 'merchant-123',
+    recipientDisplayName: 'Acme Merchant',
+    recipientIdentifier: 'merchant@acme',
+    identifierKind: 'PARTNER_HANDLE',
+    chain: 'base',
+    assetCode: 'usdc',
+    assetSymbol: 'USDC',
+    tokenStandard: 'ERC20',
+    contractAddress: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+    decimals: 6,
+    address: '0x1111111111111111111111111111111111111111',
+    issuedAt: new Date().toISOString(),
+    effectiveFrom: new Date().toISOString(),
+  },
+  {
+    privateKeyPem: process.env.VERVET_ATTESTATION_PRIVATE_KEY_PEM!,
+  },
+);
+
+const result = await vervet.submitAttestation(attestation);
+console.log(result.status);
+```
+
+```ts
+const batch = await vervet.submitAttestationBatch({
+  attestations: [attestation],
+});
+
+console.log(batch.accepted, batch.failed);
+```
+
+The package also ships a Node CLI for file-based signing and submission:
+
+```bash
+vervet-attestation sign \
+  --input unsigned-attestation.json \
+  --private-key ./ed25519-private-key.pem \
+  --output signed-attestation.json
+
+vervet-attestation submit \
+  --input signed-attestation.json \
+  --api-key "$VERVET_API_KEY" \
+  --base-url "$VERVET_API_URL"
+```
+
+For encrypted submission or BYOK, sign using the plaintext
+`recipientIdentifier` and `address`, then submit the encrypted envelope fields
+in their place. Vervet decrypts the fields before verifying the canonical
+signature.
+
 ## Verify A Payment Intent
 
 ```ts

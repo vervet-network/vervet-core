@@ -1,9 +1,15 @@
 import { VervetApiError, VervetPolicyDecisionError } from './errors.js';
 import type {
+  AttestationBatchSubmissionResponse,
+  AttestationSubmissionResponse,
   CoverageAsset,
   CoverageChain,
   CoverageCorridor,
   CoverageCorridorQuery,
+  CoverageDemandSignals,
+  CoverageDemandSignalsQuery,
+  CreateAttestationBatchRequest,
+  CreateAttestationRequest,
   EnforcementOptions,
   PaymentIntentVerificationRequest,
   PaymentIntentVerificationResponse,
@@ -136,6 +142,40 @@ export class VervetClient {
     );
   }
 
+  getCoverageDemandSignals(
+    query: CoverageDemandSignalsQuery = {},
+    options: RequestOptions = {},
+  ): Promise<CoverageDemandSignals> {
+    return this.get<CoverageDemandSignals>(
+      `/v1/data-feed-health/demand-signals${buildCoverageDemandQueryString(
+        query,
+      )}`,
+      options,
+    );
+  }
+
+  submitAttestation(
+    input: CreateAttestationRequest,
+    options: RequestOptions = {},
+  ): Promise<AttestationSubmissionResponse> {
+    return this.post<AttestationSubmissionResponse>(
+      '/v1/attestations',
+      input,
+      withAttestationReplayHeaders(options),
+    );
+  }
+
+  submitAttestationBatch(
+    input: CreateAttestationBatchRequest,
+    options: RequestOptions = {},
+  ): Promise<AttestationBatchSubmissionResponse> {
+    return this.post<AttestationBatchSubmissionResponse>(
+      '/v1/attestations/batch',
+      input,
+      withAttestationReplayHeaders(options),
+    );
+  }
+
   private async get<T>(path: string, options: RequestOptions): Promise<T> {
     const response = await this.fetcher(`${this.baseUrl}${path}`, {
       method: 'GET',
@@ -213,6 +253,70 @@ function buildQueryString(query: CoverageCorridorQuery): string {
   const serialized = searchParams.toString();
 
   return serialized ? `?${serialized}` : '';
+}
+
+function buildCoverageDemandQueryString(
+  query: CoverageDemandSignalsQuery,
+): string {
+  const searchParams = new URLSearchParams();
+
+  if (query.windowDays !== undefined) {
+    searchParams.set('windowDays', query.windowDays.toString());
+  }
+
+  if (query.limit !== undefined) {
+    searchParams.set('limit', query.limit.toString());
+  }
+
+  const serialized = searchParams.toString();
+
+  return serialized ? `?${serialized}` : '';
+}
+
+function withAttestationReplayHeaders(options: RequestOptions): RequestOptions {
+  const headers = {
+    ...options.headers,
+  };
+
+  if (!hasHeader(headers, 'x-request-nonce')) {
+    headers['X-Request-Nonce'] = createRequestNonce();
+  }
+
+  if (!hasHeader(headers, 'x-request-timestamp')) {
+    headers['X-Request-Timestamp'] = new Date().toISOString();
+  }
+
+  return {
+    ...options,
+    headers,
+  };
+}
+
+function hasHeader(headers: Record<string, string>, name: string): boolean {
+  const normalizedName = name.toLowerCase();
+
+  return Object.keys(headers).some(
+    (key) => key.toLowerCase() === normalizedName,
+  );
+}
+
+function createRequestNonce(): string {
+  const runtimeCrypto = globalThis.crypto;
+
+  if (runtimeCrypto?.randomUUID) {
+    return runtimeCrypto.randomUUID();
+  }
+
+  if (runtimeCrypto?.getRandomValues) {
+    const bytes = new Uint8Array(16);
+    runtimeCrypto.getRandomValues(bytes);
+
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
+      '',
+    );
+  }
+
+  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
 export function assertAllowed(

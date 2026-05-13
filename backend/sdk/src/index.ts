@@ -1,3 +1,15 @@
+export {
+  buildCanonicalAttestationInput,
+  createSignedAttestation,
+  hashAttestationPayload,
+  serializeAttestationPayload,
+  signAttestationPayload,
+} from './attestations.js';
+export type {
+  CanonicalAttestationInput,
+  SignAttestationOptions,
+  UnsignedAttestationRequest,
+} from './attestations.js';
 export { VervetClient, assertAllowed } from './client.js';
 export {
   createByokEncryptedField,
@@ -11,6 +23,13 @@ export {
   createPaymentIntentMiddleware,
 } from './middleware.js';
 export type {
+  AttestationBatchResult,
+  AttestationBatchSubmissionResponse,
+  AttestationSubmissionResponse,
+  AttestationType,
+  AttestationVerificationStatus,
+  CreateAttestationBatchRequest,
+  CreateAttestationRequest,
   CoverageAsset,
   CoverageChain,
   CoverageChainFamily,
@@ -19,10 +38,16 @@ export type {
   CoverageCorridorQuery,
   CoverageDecision,
   CoverageDecisionStatus,
+  CoverageDemandRankedCount,
+  CoverageDemandRecommendedAction,
+  CoverageDemandSignals,
+  CoverageDemandSignalsQuery,
   CoverageMemoPolicy,
   CoverageTokenStandard,
+  CorridorDemandSignal,
   EnforcementOptions,
   EncryptedFieldEnvelope,
+  IdentifierKind,
   PaymentIntentPolicyDecision,
   PaymentIntentType,
   PaymentIntentVerificationRequest,
@@ -31,6 +56,9 @@ export type {
   PaymentPolicyProfile,
   PaymentRail,
   RequestOptions,
+  RecipientDemandSignal,
+  SigningKeyAlgorithm,
+  TokenStandard,
   VervetVerificationResult,
   VerificationReceipt,
   VerificationReceiptValidationResult,

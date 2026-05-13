@@ -5,11 +5,16 @@ import {
   ChainFamily,
   DeliveryStatus,
   DestinationStatus,
+  IdentifierKind,
   PartnerFeedHealthStatus,
   PartnerOnboardingStage,
   PartnerStatus,
   PartnerType,
   PrismaClient,
+  QueryType,
+  ResolutionOutcome,
+  RiskLevel,
+  RiskSignalKind,
   SigningKeyAlgorithm,
   SigningKeyStatus,
   TokenStandard,
@@ -89,6 +94,38 @@ interface DataFeedHealthResponse {
   }>;
 }
 
+interface CoverageDemandSignalsResponse {
+  summary: {
+    totalDemandRequests: number;
+    unsupportedCorridorRequests: number;
+    knownRecipientDemandRequests: number;
+    uncoveredByProviderRequests: number;
+    corridorSignalCount: number;
+    recipientSignalCount: number;
+  };
+  corridorDemand: Array<{
+    chain: string;
+    asset: string;
+    requestCount: number;
+    providerStatus: string;
+    recommendedAction: {
+      key: string;
+    };
+  }>;
+  recipientDemand: Array<{
+    recipientId: string;
+    externalRecipientId: string;
+    displayName: string | null;
+    chain: string;
+    asset: string;
+    requestCount: number;
+    providerDestinationStatus: string;
+    recommendedAction: {
+      key: string;
+    };
+  }>;
+}
+
 const databaseUrl =
   'postgresql://postgres:postgres@localhost:54329/vervet_network?schema=public';
 const adminApiToken = 'phase25-admin-token';
@@ -147,6 +184,127 @@ describe('Data feed health API (e2e)', () => {
       .set('Authorization', `Bearer ${partner.credentialSecret}`)
       .set('Accept', 'application/json')
       .expect(403);
+  });
+
+  it('returns coverage demand signals without exposing unknown recipient identifiers', async () => {
+    const provider = await createPartnerContext(['partners:read']);
+    const requester = await createPartnerContext(['resolution:read']);
+    const corridor = await createDemandAssetNetwork();
+    const blindIndex = `blind-${createUniqueSuffix()}`;
+    const recipient = await prismaClient.recipient.create({
+      data: {
+        partnerId: provider.id,
+        externalRecipientId: `merchant-${createUniqueSuffix()}`,
+        displayName: 'Demand Merchant',
+      },
+    });
+
+    await prismaClient.recipientIdentifier.create({
+      data: {
+        partnerId: provider.id,
+        recipientId: recipient.id,
+        kind: IdentifierKind.PARTNER_HANDLE,
+        normalizedValueBlindIndex: blindIndex,
+      },
+    });
+
+    await prismaClient.resolutionRequest.createMany({
+      data: [
+        {
+          queryType: QueryType.RESOLVE,
+          requesterPartnerId: requester.id,
+          recipientIdentifierInput: '',
+          recipientIdentifierNormalized: '',
+          recipientIdentifierNormalizedBlindIndex: blindIndex,
+          chainInput: corridor.chainSlug,
+          assetInput: corridor.assetSymbol,
+          outcome: ResolutionOutcome.NO_MATCH,
+          riskLevel: RiskLevel.MEDIUM,
+          recommendation: 'submit_destination_attestations',
+          flags: [RiskSignalKind.ADDRESS_NOT_ATTESTED],
+          sourceProductArea: 'PAYMENT_INTENTS',
+          sourcePaymentRail: 'X402',
+          sourceIntegration: 'x402',
+          respondedAt: new Date(),
+        },
+        {
+          queryType: QueryType.VERIFY_ADDRESS,
+          requesterPartnerId: requester.id,
+          recipientIdentifierInput: '',
+          recipientIdentifierNormalized: '',
+          recipientIdentifierNormalizedBlindIndex: blindIndex,
+          chainInput: corridor.chainSlug,
+          assetInput: corridor.assetSymbol,
+          providedAddressRaw: '',
+          outcome: ResolutionOutcome.MISMATCH,
+          riskLevel: RiskLevel.HIGH,
+          recommendation: 'review_destination',
+          flags: [RiskSignalKind.ADDRESS_MISMATCH],
+          sourceProductArea: 'PAYMENT_INTENTS',
+          sourcePaymentRail: 'X402',
+          sourceIntegration: 'x402',
+          respondedAt: new Date(),
+        },
+        {
+          queryType: QueryType.RESOLVE,
+          requesterPartnerId: requester.id,
+          recipientIdentifierInput: '',
+          recipientIdentifierNormalized: '',
+          recipientIdentifierNormalizedBlindIndex: `unknown-${blindIndex}`,
+          chainInput: `unsupported-${corridor.chainSlug}`,
+          assetInput: corridor.assetSymbol,
+          outcome: ResolutionOutcome.UNVERIFIED,
+          riskLevel: RiskLevel.MEDIUM,
+          recommendation: 'unsupported_corridor',
+          flags: [RiskSignalKind.UNSUPPORTED_ASSET_NETWORK],
+          sourceProductArea: 'PAYMENT_INTENTS',
+          sourcePaymentRail: 'CIRCLE',
+          sourceIntegration: 'circle',
+          respondedAt: new Date(),
+        },
+      ],
+    });
+
+    const response = await request(app.getHttpServer())
+      .get('/v1/data-feed-health/demand-signals?windowDays=1&limit=50')
+      .set('Authorization', `Bearer ${provider.credentialSecret}`)
+      .set('Accept', 'application/json')
+      .expect(200);
+    const data = readApiObject<CoverageDemandSignalsResponse>(
+      response.body as unknown,
+    );
+
+    expect(data.summary.totalDemandRequests).toBeGreaterThanOrEqual(3);
+    expect(data.summary.knownRecipientDemandRequests).toBeGreaterThanOrEqual(2);
+    expect(data.summary.unsupportedCorridorRequests).toBeGreaterThanOrEqual(1);
+    expect(data.corridorDemand).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          chain: corridor.chainSlug,
+          asset: corridor.assetSymbol,
+          requestCount: 2,
+          providerStatus: 'NO_PROVIDER_COVERAGE',
+          recommendedAction: expect.objectContaining({
+            key: 'submit_destination_attestations',
+          }),
+        }),
+      ]),
+    );
+    expect(data.recipientDemand).toEqual([
+      expect.objectContaining({
+        recipientId: recipient.id,
+        externalRecipientId: recipient.externalRecipientId,
+        displayName: 'Demand Merchant',
+        chain: corridor.chainSlug,
+        asset: corridor.assetSymbol,
+        requestCount: 2,
+        providerDestinationStatus: 'MISSING_DESTINATION',
+        recommendedAction: expect.objectContaining({
+          key: 'attest_recipient_destination',
+        }),
+      }),
+    ]);
+    expect(JSON.stringify(data)).not.toContain('unknown-');
   });
 
   it('returns data feed freshness, delivery failure, and recommendation signals', async () => {
@@ -468,6 +626,41 @@ describe('Data feed health API (e2e)', () => {
     });
 
     return assetNetwork.id;
+  }
+
+  async function createDemandAssetNetwork(): Promise<{
+    assetNetworkId: string;
+    assetSymbol: string;
+    chainSlug: string;
+  }> {
+    const suffix = createUniqueSuffix();
+    const chain = await prismaClient.chain.create({
+      data: {
+        slug: `phase25-demand-${suffix}`,
+        displayName: `Phase 25 Demand Chain ${suffix}`,
+        family: ChainFamily.OTHER,
+      },
+    });
+    const asset = await prismaClient.asset.create({
+      data: {
+        code: `phase25-demand-${suffix}`,
+        symbol: `D${suffix.slice(0, 5).toUpperCase()}`,
+        displayName: `Phase 25 Demand Asset ${suffix}`,
+      },
+    });
+    const assetNetwork = await prismaClient.assetNetwork.create({
+      data: {
+        assetId: asset.id,
+        chainId: chain.id,
+        standard: TokenStandard.OTHER,
+      },
+    });
+
+    return {
+      assetNetworkId: assetNetwork.id,
+      assetSymbol: asset.symbol,
+      chainSlug: chain.slug,
+    };
   }
 
   async function createSigningKey(partnerId: string): Promise<string> {

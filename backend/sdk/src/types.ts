@@ -133,6 +133,90 @@ export interface CoverageCorridorQuery {
   asset?: string;
 }
 
+export interface CoverageDemandSignalsQuery {
+  windowDays?: number;
+  limit?: number;
+}
+
+export interface CoverageDemandRankedCount {
+  key: string;
+  count: number;
+}
+
+export interface CoverageDemandRecommendedAction {
+  key: string;
+  label: string;
+  detail: string;
+}
+
+export interface CorridorDemandSignal {
+  chain: string;
+  asset: string;
+  requestCount: number;
+  requesterPartnerCount: number;
+  noMatchCount: number;
+  unverifiedCount: number;
+  mismatchCount: number;
+  ambiguousCount: number;
+  blockedCount: number;
+  unsupportedAssetNetworkCount: number;
+  highRiskCount: number;
+  lastRequestedAt: string;
+  systemSupported: boolean;
+  providerStatus:
+    | 'SYSTEM_CORRIDOR_UNSUPPORTED'
+    | 'HAS_ACTIVE_DESTINATIONS'
+    | 'HAS_ATTESTATIONS_ONLY'
+    | 'NO_PROVIDER_COVERAGE';
+  providerActiveDestinationCount: number;
+  providerActiveAttestationCount: number;
+  productAreas: CoverageDemandRankedCount[];
+  paymentRails: CoverageDemandRankedCount[];
+  integrations: CoverageDemandRankedCount[];
+  recommendedAction: CoverageDemandRecommendedAction;
+}
+
+export interface RecipientDemandSignal {
+  recipientId: string;
+  externalRecipientId: string;
+  displayName: string | null;
+  chain: string;
+  asset: string;
+  requestCount: number;
+  noMatchCount: number;
+  unverifiedCount: number;
+  mismatchCount: number;
+  ambiguousCount: number;
+  blockedCount: number;
+  unsupportedAssetNetworkCount: number;
+  lastRequestedAt: string;
+  systemSupported: boolean;
+  providerDestinationStatus: 'HAS_ACTIVE_DESTINATION' | 'MISSING_DESTINATION';
+  queryTypes: CoverageDemandRankedCount[];
+  paymentRails: CoverageDemandRankedCount[];
+  recommendedAction: CoverageDemandRecommendedAction;
+}
+
+export interface CoverageDemandSignals {
+  window: {
+    days: number;
+    from: string;
+    to: string;
+    sampledRequestCount: number;
+    sampleLimit: number;
+  };
+  summary: {
+    totalDemandRequests: number;
+    unsupportedCorridorRequests: number;
+    knownRecipientDemandRequests: number;
+    uncoveredByProviderRequests: number;
+    corridorSignalCount: number;
+    recipientSignalCount: number;
+  };
+  corridorDemand: CorridorDemandSignal[];
+  recipientDemand: RecipientDemandSignal[];
+}
+
 export interface PaymentIntentPolicyDecision {
   profile: PaymentPolicyProfile;
   action: PaymentPolicyAction;
@@ -151,6 +235,99 @@ export interface EncryptedFieldEnvelope {
   blindIndex?: string;
   encryptedDataKey?: string;
   kmsEncryptionContext?: Record<string, string>;
+}
+
+export type SigningKeyAlgorithm = 'ED25519' | 'ES256K' | 'RSA_PSS_SHA256';
+
+export type AttestationType =
+  | 'DESTINATION_ASSIGNMENT'
+  | 'DESTINATION_ROTATION'
+  | 'DESTINATION_REVOCATION'
+  | 'IDENTIFIER_BINDING';
+
+export type IdentifierKind =
+  | 'PARTNER_HANDLE'
+  | 'PARTNER_UID'
+  | 'EMAIL_HASH'
+  | 'PHONE_HASH'
+  | 'BUSINESS_ID'
+  | 'PAYMENT_HANDLE';
+
+export type TokenStandard = 'NATIVE' | 'ERC20' | 'TRC20' | 'SPL' | 'OTHER';
+
+export type AttestationVerificationStatus =
+  | 'PENDING'
+  | 'VERIFIED'
+  | 'FAILED'
+  | 'REVOKED'
+  | 'EXPIRED';
+
+export interface CreateAttestationRequest {
+  partnerSlug: string;
+  keyId: string;
+  algorithm: SigningKeyAlgorithm;
+  attestationType: AttestationType;
+  sequenceNumber: number;
+  recipientExternalId: string;
+  recipientDisplayName?: string;
+  recipientIdentifier?: string;
+  recipientIdentifierEncrypted?: EncryptedFieldEnvelope;
+  identifierKind: IdentifierKind;
+  chain: string;
+  assetCode: string;
+  assetSymbol: string;
+  tokenStandard: TokenStandard;
+  contractAddress?: string;
+  decimals?: number;
+  address?: string;
+  addressEncrypted?: EncryptedFieldEnvelope;
+  memo?: string;
+  issuedAt: string;
+  effectiveFrom: string;
+  expiresAt?: string;
+  signature: string;
+}
+
+export interface CreateAttestationBatchRequest {
+  attestations: CreateAttestationRequest[];
+}
+
+export interface AttestationSubmissionResponse {
+  id: string;
+  partner?: string;
+  recipientIdentifier?: string;
+  chain?: string;
+  asset?: string;
+  address?: string;
+  status?: AttestationVerificationStatus;
+  verificationStatus?: AttestationVerificationStatus;
+  sequenceNumber: string;
+}
+
+export type AttestationBatchResult =
+  | {
+      index: number;
+      status: 'ACCEPTED' | 'DUPLICATE';
+      attestationId: string;
+      sequenceNumber: string;
+      verificationStatus: AttestationVerificationStatus | null;
+    }
+  | {
+      index: number;
+      status: 'FAILED';
+      sequenceNumber: string;
+      error: {
+        statusCode: number;
+        message: string;
+      };
+    };
+
+export interface AttestationBatchSubmissionResponse {
+  total: number;
+  accepted: number;
+  duplicates: number;
+  failed: number;
+  results: AttestationBatchResult[];
 }
 
 export interface VerificationReceipt {

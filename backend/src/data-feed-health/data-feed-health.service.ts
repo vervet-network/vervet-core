@@ -4,12 +4,18 @@ import {
   AttestationType,
   DeliveryStatus,
   DestinationStatus,
+  IdentifierStatus,
   PartnerFeedHealthStatus,
   Prisma,
+  QueryType,
+  ResolutionOutcome,
+  RiskLevel,
+  RiskSignalKind,
   SigningKeyStatus,
   VerificationStatus,
   WebhookStatus,
 } from '@prisma/client';
+import { NormalizationService } from '../common/normalization/normalization.service';
 import { openSealedString } from '../common/security/sealed-data.util';
 import type { EnvironmentVariables } from '../config/environment';
 import { PrismaService } from '../prisma/prisma.service';
@@ -17,11 +23,71 @@ import { PrismaService } from '../prisma/prisma.service';
 const destinationFreshnessWindowDays = 14;
 const attestationExpiryWindowDays = 7;
 const recentOperationalWindowDays = 7;
+const defaultDemandSignalReadLimit = 5000;
+
+interface CoverageDemandSignalParams {
+  windowDays: number;
+  limit: number;
+}
+
+interface CorridorDemandAccumulator {
+  chain: string;
+  asset: string;
+  requestCount: number;
+  noMatchCount: number;
+  unverifiedCount: number;
+  mismatchCount: number;
+  ambiguousCount: number;
+  blockedCount: number;
+  unsupportedAssetNetworkCount: number;
+  highRiskCount: number;
+  lastRequestedAt: Date;
+  requesterPartnerIds: Set<string>;
+  productAreas: Map<string, number>;
+  paymentRails: Map<string, number>;
+  integrations: Map<string, number>;
+}
+
+interface RecipientDemandAccumulator {
+  recipientId: string;
+  externalRecipientId: string;
+  displayName: string | null;
+  chain: string;
+  asset: string;
+  requestCount: number;
+  noMatchCount: number;
+  unverifiedCount: number;
+  mismatchCount: number;
+  ambiguousCount: number;
+  blockedCount: number;
+  unsupportedAssetNetworkCount: number;
+  lastRequestedAt: Date;
+  queryTypes: Map<string, number>;
+  paymentRails: Map<string, number>;
+}
+
+interface CoverageDemandRequest {
+  requesterPartnerId: string | null;
+  recipientIdentifierNormalizedBlindIndex: string | null;
+  queryType: QueryType;
+  chainInput: string;
+  assetInput: string;
+  outcome: ResolutionOutcome;
+  riskLevel: RiskLevel;
+  recommendation: string | null;
+  flags: string[];
+  sourceProductArea: string | null;
+  sourcePaymentRail: string | null;
+  sourceIntegration: string | null;
+  sourceIntentType: string | null;
+  requestedAt: Date;
+}
 
 @Injectable()
 export class DataFeedHealthService {
   constructor(
     private readonly prismaService: PrismaService,
+    private readonly normalizationService: NormalizationService,
     private readonly configService: ConfigService<EnvironmentVariables, true>,
   ) {}
 
@@ -195,6 +261,7 @@ export class DataFeedHealthService {
             include: {
               asset: {
                 select: {
+                  code: true,
                   symbol: true,
                 },
               },
@@ -230,6 +297,7 @@ export class DataFeedHealthService {
             select: {
               asset: {
                 select: {
+                  code: true,
                   symbol: true,
                 },
               },
@@ -779,6 +847,766 @@ export class DataFeedHealthService {
         webhooksEnabled: partner.webhooksEnabled,
       }),
     };
+  }
+
+  async getPartnerCoverageDemandSignals(
+    partnerId: string,
+    params: CoverageDemandSignalParams,
+  ) {
+    const now = new Date();
+    const windowDays = Math.min(Math.max(params.windowDays, 1), 90);
+    const limit = Math.min(Math.max(params.limit, 1), 50);
+    const windowStart = new Date(
+      now.getTime() - windowDays * 24 * 60 * 60 * 1000,
+    );
+
+    const [
+      demandRequests,
+      activeAssetNetworks,
+      providerDestinations,
+      providerAttestations,
+      partnerIdentifiers,
+    ] = await Promise.all([
+      this.prismaService.resolutionRequest.findMany({
+        where: {
+          requestedAt: {
+            gte: windowStart,
+          },
+          OR: [
+            {
+              outcome: {
+                in: [
+                  ResolutionOutcome.NO_MATCH,
+                  ResolutionOutcome.UNVERIFIED,
+                  ResolutionOutcome.MISMATCH,
+                  ResolutionOutcome.AMBIGUOUS,
+                ],
+              },
+            },
+            {
+              flags: {
+                has: RiskSignalKind.UNSUPPORTED_ASSET_NETWORK,
+              },
+            },
+          ],
+        },
+        orderBy: {
+          requestedAt: 'desc',
+        },
+        take: defaultDemandSignalReadLimit,
+        select: {
+          id: true,
+          requesterPartnerId: true,
+          recipientIdentifierNormalizedBlindIndex: true,
+          queryType: true,
+          chainInput: true,
+          assetInput: true,
+          outcome: true,
+          riskLevel: true,
+          recommendation: true,
+          flags: true,
+          sourceProductArea: true,
+          sourcePaymentRail: true,
+          sourceIntegration: true,
+          sourceIntentType: true,
+          requestedAt: true,
+        },
+      }),
+      this.prismaService.assetNetwork.findMany({
+        where: {
+          isActive: true,
+          chain: {
+            isActive: true,
+          },
+          asset: {
+            isActive: true,
+          },
+        },
+        select: {
+          id: true,
+          chain: {
+            select: {
+              slug: true,
+            },
+          },
+          asset: {
+            select: {
+              code: true,
+              symbol: true,
+            },
+          },
+        },
+      }),
+      this.prismaService.recipientDestination.findMany({
+        where: {
+          recipient: {
+            partnerId,
+          },
+          status: DestinationStatus.ACTIVE,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+        select: {
+          recipientId: true,
+          assetNetwork: {
+            select: {
+              chain: {
+                select: {
+                  slug: true,
+                },
+              },
+              asset: {
+                select: {
+                  code: true,
+                  symbol: true,
+                },
+              },
+            },
+          },
+        },
+      }),
+      this.prismaService.attestation.findMany({
+        where: {
+          partnerId,
+          verificationStatus: VerificationStatus.VERIFIED,
+          revokedAt: null,
+          assetNetworkId: {
+            not: null,
+          },
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+        select: {
+          assetNetwork: {
+            select: {
+              chain: {
+                select: {
+                  slug: true,
+                },
+              },
+              asset: {
+                select: {
+                  code: true,
+                  symbol: true,
+                },
+              },
+            },
+          },
+        },
+      }),
+      this.prismaService.recipientIdentifier.findMany({
+        where: {
+          partnerId,
+          status: {
+            in: [IdentifierStatus.ACTIVE],
+          },
+          OR: [
+            {
+              normalizedValueBlindIndex: {
+                not: null,
+              },
+            },
+            {
+              normalizedValue: {
+                not: null,
+              },
+            },
+          ],
+        },
+        select: {
+          id: true,
+          kind: true,
+          normalizedValue: true,
+          normalizedValueBlindIndex: true,
+          recipient: {
+            select: {
+              id: true,
+              externalRecipientId: true,
+              displayName: true,
+              displayNameCiphertext: true,
+            },
+          },
+        },
+      }),
+    ]);
+
+    const activeCorridorKeys = new Set<string>();
+
+    for (const assetNetwork of activeAssetNetworks) {
+      activeCorridorKeys.add(
+        this.buildDemandCorridorKey(
+          assetNetwork.chain.slug,
+          assetNetwork.asset.symbol,
+        ),
+      );
+      activeCorridorKeys.add(
+        this.buildDemandCorridorKey(
+          assetNetwork.chain.slug,
+          assetNetwork.asset.code,
+        ),
+      );
+    }
+
+    const providerDestinationCorridorCounts = new Map<string, number>();
+    const providerDestinationRecipientKeys = new Set<string>();
+
+    for (const destination of providerDestinations) {
+      const chain = destination.assetNetwork.chain.slug;
+      const assetKeys = new Set([
+        destination.assetNetwork.asset.symbol,
+        destination.assetNetwork.asset.code,
+      ]);
+
+      for (const asset of assetKeys) {
+        this.incrementMap(
+          providerDestinationCorridorCounts,
+          this.buildDemandCorridorKey(chain, asset),
+        );
+        providerDestinationRecipientKeys.add(
+          this.buildRecipientDemandKey(destination.recipientId, chain, asset),
+        );
+      }
+    }
+
+    const providerAttestationCorridorCounts = new Map<string, number>();
+
+    for (const attestation of providerAttestations) {
+      if (!attestation.assetNetwork) {
+        continue;
+      }
+
+      const chain = attestation.assetNetwork.chain.slug;
+      const assetKeys = new Set([
+        attestation.assetNetwork.asset.symbol,
+        attestation.assetNetwork.asset.code,
+      ]);
+
+      for (const asset of assetKeys) {
+        this.incrementMap(
+          providerAttestationCorridorCounts,
+          this.buildDemandCorridorKey(chain, asset),
+        );
+      }
+    }
+
+    const identifiersByBlindIndex = new Map<
+      string,
+      (typeof partnerIdentifiers)[number]
+    >();
+
+    for (const identifier of partnerIdentifiers) {
+      if (identifier.normalizedValueBlindIndex) {
+        identifiersByBlindIndex.set(
+          identifier.normalizedValueBlindIndex,
+          identifier,
+        );
+      }
+    }
+
+    const corridorDemand = new Map<string, CorridorDemandAccumulator>();
+    const recipientDemand = new Map<string, RecipientDemandAccumulator>();
+
+    for (const request of demandRequests) {
+      const chain = this.normalizeDemandChain(request.chainInput);
+      const asset = this.normalizeDemandAsset(request.assetInput);
+      const corridorKey = this.buildDemandCorridorKey(chain, asset);
+      const corridorAccumulator =
+        corridorDemand.get(corridorKey) ??
+        this.createCorridorDemandAccumulator(chain, asset, request.requestedAt);
+
+      this.addResolutionDemand(corridorAccumulator, request);
+      corridorDemand.set(corridorKey, corridorAccumulator);
+
+      const matchingIdentifier = request.recipientIdentifierNormalizedBlindIndex
+        ? identifiersByBlindIndex.get(
+            request.recipientIdentifierNormalizedBlindIndex,
+          )
+        : null;
+
+      if (!matchingIdentifier) {
+        continue;
+      }
+
+      const recipientKey = this.buildRecipientDemandKey(
+        matchingIdentifier.recipient.id,
+        chain,
+        asset,
+      );
+      const recipientAccumulator =
+        recipientDemand.get(recipientKey) ??
+        this.createRecipientDemandAccumulator(
+          matchingIdentifier.recipient.id,
+          matchingIdentifier.recipient.externalRecipientId,
+          this.readProtectedString(
+            matchingIdentifier.recipient.displayName,
+            matchingIdentifier.recipient.displayNameCiphertext,
+          ),
+          chain,
+          asset,
+          request.requestedAt,
+        );
+
+      this.addRecipientResolutionDemand(recipientAccumulator, request);
+      recipientDemand.set(recipientKey, recipientAccumulator);
+    }
+
+    const allCorridorDemandSignals = Array.from(corridorDemand.values()).map(
+      (signal) =>
+        this.serializeCorridorDemandSignal(signal, {
+          activeCorridorKeys,
+          providerAttestationCorridorCounts,
+          providerDestinationCorridorCounts,
+        }),
+    );
+    const corridorDemandSignals = allCorridorDemandSignals
+      .sort(this.sortDemandSignals)
+      .slice(0, limit);
+
+    const recipientDemandSignals = Array.from(recipientDemand.values())
+      .map((signal) =>
+        this.serializeRecipientDemandSignal(signal, {
+          activeCorridorKeys,
+          providerDestinationRecipientKeys,
+        }),
+      )
+      .sort(this.sortDemandSignals)
+      .slice(0, limit);
+
+    const unsupportedCorridorRequests = Array.from(
+      corridorDemand.values(),
+    ).reduce((total, signal) => total + signal.unsupportedAssetNetworkCount, 0);
+    const uncoveredByProviderRequests = allCorridorDemandSignals
+      .filter((signal) => signal.providerStatus === 'NO_PROVIDER_COVERAGE')
+      .reduce((total, signal) => total + signal.requestCount, 0);
+
+    return {
+      window: {
+        days: windowDays,
+        from: windowStart.toISOString(),
+        to: now.toISOString(),
+        sampledRequestCount: demandRequests.length,
+        sampleLimit: defaultDemandSignalReadLimit,
+      },
+      summary: {
+        totalDemandRequests: demandRequests.length,
+        unsupportedCorridorRequests,
+        knownRecipientDemandRequests: Array.from(
+          recipientDemand.values(),
+        ).reduce((total, signal) => total + signal.requestCount, 0),
+        uncoveredByProviderRequests,
+        corridorSignalCount: corridorDemand.size,
+        recipientSignalCount: recipientDemand.size,
+      },
+      corridorDemand: corridorDemandSignals,
+      recipientDemand: recipientDemandSignals,
+    };
+  }
+
+  private createCorridorDemandAccumulator(
+    chain: string,
+    asset: string,
+    requestedAt: Date,
+  ): CorridorDemandAccumulator {
+    return {
+      chain,
+      asset,
+      requestCount: 0,
+      noMatchCount: 0,
+      unverifiedCount: 0,
+      mismatchCount: 0,
+      ambiguousCount: 0,
+      blockedCount: 0,
+      unsupportedAssetNetworkCount: 0,
+      highRiskCount: 0,
+      lastRequestedAt: requestedAt,
+      requesterPartnerIds: new Set<string>(),
+      productAreas: new Map<string, number>(),
+      paymentRails: new Map<string, number>(),
+      integrations: new Map<string, number>(),
+    };
+  }
+
+  private createRecipientDemandAccumulator(
+    recipientId: string,
+    externalRecipientId: string,
+    displayName: string | null,
+    chain: string,
+    asset: string,
+    requestedAt: Date,
+  ): RecipientDemandAccumulator {
+    return {
+      recipientId,
+      externalRecipientId,
+      displayName,
+      chain,
+      asset,
+      requestCount: 0,
+      noMatchCount: 0,
+      unverifiedCount: 0,
+      mismatchCount: 0,
+      ambiguousCount: 0,
+      blockedCount: 0,
+      unsupportedAssetNetworkCount: 0,
+      lastRequestedAt: requestedAt,
+      queryTypes: new Map<string, number>(),
+      paymentRails: new Map<string, number>(),
+    };
+  }
+
+  private addResolutionDemand(
+    accumulator: CorridorDemandAccumulator,
+    request: CoverageDemandRequest,
+  ) {
+    accumulator.requestCount += 1;
+    accumulator.lastRequestedAt =
+      request.requestedAt > accumulator.lastRequestedAt
+        ? request.requestedAt
+        : accumulator.lastRequestedAt;
+
+    if (request.requesterPartnerId) {
+      accumulator.requesterPartnerIds.add(request.requesterPartnerId);
+    }
+
+    if (
+      request.riskLevel === RiskLevel.HIGH ||
+      request.riskLevel === RiskLevel.CRITICAL
+    ) {
+      accumulator.highRiskCount += 1;
+    }
+
+    this.addOutcomeDemand(accumulator, request);
+    this.incrementMap(
+      accumulator.productAreas,
+      request.sourceProductArea ?? 'CORE_API',
+    );
+    this.incrementMap(
+      accumulator.paymentRails,
+      request.sourcePaymentRail ?? 'UNSPECIFIED',
+    );
+
+    if (request.sourceIntegration) {
+      this.incrementMap(accumulator.integrations, request.sourceIntegration);
+    }
+  }
+
+  private addRecipientResolutionDemand(
+    accumulator: RecipientDemandAccumulator,
+    request: CoverageDemandRequest,
+  ) {
+    accumulator.requestCount += 1;
+    accumulator.lastRequestedAt =
+      request.requestedAt > accumulator.lastRequestedAt
+        ? request.requestedAt
+        : accumulator.lastRequestedAt;
+
+    this.addOutcomeDemand(accumulator, request);
+    this.incrementMap(accumulator.queryTypes, request.queryType);
+    this.incrementMap(
+      accumulator.paymentRails,
+      request.sourcePaymentRail ?? 'UNSPECIFIED',
+    );
+  }
+
+  private addOutcomeDemand(
+    accumulator: Pick<
+      CorridorDemandAccumulator,
+      | 'ambiguousCount'
+      | 'blockedCount'
+      | 'mismatchCount'
+      | 'noMatchCount'
+      | 'unverifiedCount'
+      | 'unsupportedAssetNetworkCount'
+    >,
+    request: CoverageDemandRequest,
+  ) {
+    if (request.outcome === ResolutionOutcome.NO_MATCH) {
+      accumulator.noMatchCount += 1;
+    }
+
+    if (request.outcome === ResolutionOutcome.UNVERIFIED) {
+      accumulator.unverifiedCount += 1;
+    }
+
+    if (request.outcome === ResolutionOutcome.MISMATCH) {
+      accumulator.mismatchCount += 1;
+    }
+
+    if (request.outcome === ResolutionOutcome.AMBIGUOUS) {
+      accumulator.ambiguousCount += 1;
+    }
+
+    if (request.outcome === ResolutionOutcome.BLOCKED) {
+      accumulator.blockedCount += 1;
+    }
+
+    if (request.flags.includes(RiskSignalKind.UNSUPPORTED_ASSET_NETWORK)) {
+      accumulator.unsupportedAssetNetworkCount += 1;
+    }
+  }
+
+  private serializeCorridorDemandSignal(
+    accumulator: CorridorDemandAccumulator,
+    context: {
+      activeCorridorKeys: Set<string>;
+      providerAttestationCorridorCounts: Map<string, number>;
+      providerDestinationCorridorCounts: Map<string, number>;
+    },
+  ) {
+    const corridorKey = this.buildDemandCorridorKey(
+      accumulator.chain,
+      accumulator.asset,
+    );
+    const activeDestinationCount =
+      context.providerDestinationCorridorCounts.get(corridorKey) ?? 0;
+    const activeAttestationCount =
+      context.providerAttestationCorridorCounts.get(corridorKey) ?? 0;
+    const systemSupported = context.activeCorridorKeys.has(corridorKey);
+    const providerStatus = this.resolveProviderDemandStatus({
+      activeAttestationCount,
+      activeDestinationCount,
+      systemSupported,
+    });
+
+    return {
+      chain: accumulator.chain,
+      asset: accumulator.asset,
+      requestCount: accumulator.requestCount,
+      requesterPartnerCount: accumulator.requesterPartnerIds.size,
+      noMatchCount: accumulator.noMatchCount,
+      unverifiedCount: accumulator.unverifiedCount,
+      mismatchCount: accumulator.mismatchCount,
+      ambiguousCount: accumulator.ambiguousCount,
+      blockedCount: accumulator.blockedCount,
+      unsupportedAssetNetworkCount: accumulator.unsupportedAssetNetworkCount,
+      highRiskCount: accumulator.highRiskCount,
+      lastRequestedAt: accumulator.lastRequestedAt.toISOString(),
+      systemSupported,
+      providerStatus,
+      providerActiveDestinationCount: activeDestinationCount,
+      providerActiveAttestationCount: activeAttestationCount,
+      productAreas: this.serializeRankedMap(accumulator.productAreas),
+      paymentRails: this.serializeRankedMap(accumulator.paymentRails),
+      integrations: this.serializeRankedMap(accumulator.integrations),
+      recommendedAction: this.resolveCorridorDemandRecommendedAction({
+        providerStatus,
+        unsupportedAssetNetworkCount: accumulator.unsupportedAssetNetworkCount,
+        mismatchCount: accumulator.mismatchCount,
+        ambiguousCount: accumulator.ambiguousCount,
+      }),
+    };
+  }
+
+  private serializeRecipientDemandSignal(
+    accumulator: RecipientDemandAccumulator,
+    context: {
+      activeCorridorKeys: Set<string>;
+      providerDestinationRecipientKeys: Set<string>;
+    },
+  ) {
+    const recipientCorridorKey = this.buildRecipientDemandKey(
+      accumulator.recipientId,
+      accumulator.chain,
+      accumulator.asset,
+    );
+    const systemSupported = context.activeCorridorKeys.has(
+      this.buildDemandCorridorKey(accumulator.chain, accumulator.asset),
+    );
+    const hasActiveDestination =
+      context.providerDestinationRecipientKeys.has(recipientCorridorKey);
+    const providerDestinationStatus = hasActiveDestination
+      ? 'HAS_ACTIVE_DESTINATION'
+      : 'MISSING_DESTINATION';
+
+    return {
+      recipientId: accumulator.recipientId,
+      externalRecipientId: accumulator.externalRecipientId,
+      displayName: accumulator.displayName,
+      chain: accumulator.chain,
+      asset: accumulator.asset,
+      requestCount: accumulator.requestCount,
+      noMatchCount: accumulator.noMatchCount,
+      unverifiedCount: accumulator.unverifiedCount,
+      mismatchCount: accumulator.mismatchCount,
+      ambiguousCount: accumulator.ambiguousCount,
+      blockedCount: accumulator.blockedCount,
+      unsupportedAssetNetworkCount: accumulator.unsupportedAssetNetworkCount,
+      lastRequestedAt: accumulator.lastRequestedAt.toISOString(),
+      systemSupported,
+      providerDestinationStatus,
+      queryTypes: this.serializeRankedMap(accumulator.queryTypes),
+      paymentRails: this.serializeRankedMap(accumulator.paymentRails),
+      recommendedAction: this.resolveRecipientDemandRecommendedAction({
+        hasActiveDestination,
+        systemSupported,
+        mismatchCount: accumulator.mismatchCount,
+        ambiguousCount: accumulator.ambiguousCount,
+      }),
+    };
+  }
+
+  private resolveProviderDemandStatus(params: {
+    activeAttestationCount: number;
+    activeDestinationCount: number;
+    systemSupported: boolean;
+  }) {
+    if (!params.systemSupported) {
+      return 'SYSTEM_CORRIDOR_UNSUPPORTED';
+    }
+
+    if (params.activeDestinationCount > 0) {
+      return 'HAS_ACTIVE_DESTINATIONS';
+    }
+
+    if (params.activeAttestationCount > 0) {
+      return 'HAS_ATTESTATIONS_ONLY';
+    }
+
+    return 'NO_PROVIDER_COVERAGE';
+  }
+
+  private resolveCorridorDemandRecommendedAction(params: {
+    ambiguousCount: number;
+    mismatchCount: number;
+    providerStatus: string;
+    unsupportedAssetNetworkCount: number;
+  }) {
+    if (params.providerStatus === 'SYSTEM_CORRIDOR_UNSUPPORTED') {
+      return {
+        key: 'request_corridor_enablement',
+        label: 'Request corridor enablement',
+        detail:
+          'Customers are asking for this chain/asset, but Vervet has not enabled the corridor yet.',
+      };
+    }
+
+    if (params.providerStatus === 'NO_PROVIDER_COVERAGE') {
+      return {
+        key: 'submit_destination_attestations',
+        label: 'Submit destination attestations',
+        detail:
+          'Customers are asking for this supported corridor and your feed has no active destinations for it.',
+      };
+    }
+
+    if (params.mismatchCount > 0 || params.ambiguousCount > 0) {
+      return {
+        key: 'review_conflicting_destinations',
+        label: 'Review conflicting destinations',
+        detail:
+          'Requests are reaching a corridor you cover, but mismatch or ambiguity signals still appear.',
+      };
+    }
+
+    if (params.unsupportedAssetNetworkCount > 0) {
+      return {
+        key: 'confirm_corridor_metadata',
+        label: 'Confirm corridor metadata',
+        detail:
+          'Some requests still report unsupported coverage; check chain, asset, and contract metadata.',
+      };
+    }
+
+    return {
+      key: 'monitor_demand',
+      label: 'Monitor demand',
+      detail:
+        'Demand exists for this corridor and your current feed has coverage.',
+    };
+  }
+
+  private resolveRecipientDemandRecommendedAction(params: {
+    ambiguousCount: number;
+    hasActiveDestination: boolean;
+    mismatchCount: number;
+    systemSupported: boolean;
+  }) {
+    if (!params.systemSupported) {
+      return {
+        key: 'request_corridor_enablement',
+        label: 'Request corridor enablement',
+        detail:
+          'Customers are trying to verify one of your recipients on a corridor Vervet has not enabled.',
+      };
+    }
+
+    if (!params.hasActiveDestination) {
+      return {
+        key: 'attest_recipient_destination',
+        label: 'Attest recipient destination',
+        detail:
+          'This recipient is being requested, but your feed has no active destination for the requested corridor.',
+      };
+    }
+
+    if (params.mismatchCount > 0 || params.ambiguousCount > 0) {
+      return {
+        key: 'refresh_recipient_destination',
+        label: 'Refresh recipient destination',
+        detail:
+          'This recipient has an active destination, but customer requests are still seeing mismatch or ambiguity.',
+      };
+    }
+
+    return {
+      key: 'monitor_recipient_demand',
+      label: 'Monitor recipient demand',
+      detail:
+        'This recipient is receiving verification demand and has active coverage.',
+    };
+  }
+
+  private normalizeDemandChain(value: string) {
+    try {
+      return this.normalizationService.normalizeChain(value);
+    } catch {
+      return value.trim().toLowerCase();
+    }
+  }
+
+  private normalizeDemandAsset(value: string) {
+    try {
+      return this.normalizationService.normalizeAssetSymbol(value);
+    } catch {
+      return value.trim().toUpperCase();
+    }
+  }
+
+  private buildDemandCorridorKey(chain: string, asset: string) {
+    return `${this.normalizeDemandChain(chain)}:${this.normalizeDemandAsset(
+      asset,
+    )}`;
+  }
+
+  private buildRecipientDemandKey(
+    recipientId: string,
+    chain: string,
+    asset: string,
+  ) {
+    return `${recipientId}:${this.buildDemandCorridorKey(chain, asset)}`;
+  }
+
+  private incrementMap(map: Map<string, number>, key: string) {
+    map.set(key, (map.get(key) ?? 0) + 1);
+  }
+
+  private serializeRankedMap(map: Map<string, number>) {
+    return Array.from(map.entries())
+      .map(([key, count]) => ({
+        key,
+        count,
+      }))
+      .sort(
+        (left, right) =>
+          right.count - left.count || left.key.localeCompare(right.key),
+      );
+  }
+
+  private sortDemandSignals(
+    left: { requestCount: number; lastRequestedAt: string },
+    right: { requestCount: number; lastRequestedAt: string },
+  ) {
+    return (
+      right.requestCount - left.requestCount ||
+      right.lastRequestedAt.localeCompare(left.lastRequestedAt)
+    );
   }
 
   private calculateDeliverySuccessRate(

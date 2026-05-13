@@ -11,6 +11,9 @@
       "import": "./dist/index.js"
     }
   },
+  "bin": {
+    "vervet-attestation": "./dist/cli.js"
+  },
   "files": [
     "dist",
     "README.md"

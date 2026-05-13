@@ -106,7 +106,9 @@ DATABASE_APPLICATION_NAME="vervet-backend"
 - `GET /v1/coverage/assets`
 - `GET /v1/coverage/corridors`
 - `GET /v1/coverage/corridors/:chain/:asset`
+- `GET /v1/data-feed-health/demand-signals`
 - `POST /v1/attestations`
+- `POST /v1/attestations/batch`
 - `POST /v1/payment-intents/verify`
 - `POST /v1/verification-receipts/verify`
 - `POST /v1/partners/me/security-settings/byok/validate`
@@ -143,9 +145,9 @@ Protected routes:
 
 ## Partner Auth
 
-`POST /v1/attestations`, `POST /v1/resolution/resolve`, and
-`POST /v1/resolution/verify` are protected with bearer-token partner
-authentication.
+`POST /v1/attestations`, `POST /v1/attestations/batch`,
+`POST /v1/resolution/resolve`, and `POST /v1/resolution/verify` are protected
+with bearer-token partner authentication.
 
 Credential bootstrap flow:
 
@@ -169,8 +171,11 @@ Authorization: Bearer <secret>
 Supported scopes:
 
 - `attestations:write`
+- `attestations:read`
 - `audit:read`
+- `partners:read`
 - `resolution:read`
+- `resolution:batch`
 - `webhooks:write`
 - `webhooks:read`
 
@@ -216,8 +221,8 @@ credential because it is tied to credential-specific nonces.
 
 ### Attestation replay protection
 
-Attestation writes now require request freshness headers in addition to the
-partner signature:
+Single and batch attestation writes require request freshness headers in
+addition to the partner signature:
 
 ```http
 Authorization: Bearer <secret>
@@ -237,6 +242,19 @@ Relevant environment variables:
 - `ATTESTATION_REQUEST_NONCE_TTL_MS`
 
 Attestation ingestion only accepts pre-registered chain/asset/corridor records. Partners cannot create new chains, assets, or asset networks through the attestation write path.
+
+Batch attestation ingestion accepts up to 100 signed records per request:
+
+```http
+POST /v1/attestations/batch
+Authorization: Bearer <secret>
+X-Request-Nonce: <unique-random-request-id>
+X-Request-Timestamp: <ISO-8601 timestamp or epoch milliseconds>
+```
+
+Each record is processed independently and the response separates accepted,
+duplicate, and failed rows so data partners can retry only corrected records
+with a new request nonce.
 
 ### Resolution lookup hardening
 

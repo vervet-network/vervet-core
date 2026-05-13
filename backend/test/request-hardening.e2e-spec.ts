@@ -480,6 +480,192 @@ describe('Request hardening (e2e)', () => {
       .expect(409);
   });
 
+  it('accepts multiple signed attestations in a replay-protected batch', async () => {
+    const partner = await createAttestationPartnerContext([
+      'attestations:write',
+      'resolution:read',
+    ]);
+    const firstRecipientIdentifier = `batch-one@${partner.slug}`;
+    const secondRecipientIdentifier = `batch-two@${partner.slug}`;
+    const firstAddress = randomEvmAddress();
+    const secondAddress = randomEvmAddress();
+    const issuedAt = new Date().toISOString();
+    const effectiveFrom = new Date().toISOString();
+
+    const response = await request(app.getHttpServer())
+      .post('/v1/attestations/batch')
+      .set('Authorization', `Bearer ${partner.credentialSecret}`)
+      .set('X-Request-Nonce', `nonce-${createUniqueSuffix()}`)
+      .set('X-Request-Timestamp', new Date().toISOString())
+      .send({
+        attestations: [
+          createSignedAttestationPayload({
+            partner,
+            sequenceNumber: 1,
+            recipientExternalId: `recipient-one-${partner.slug}`,
+            recipientDisplayName: 'Batch One',
+            recipientIdentifier: firstRecipientIdentifier,
+            address: firstAddress,
+            issuedAt,
+            effectiveFrom,
+          }),
+          createSignedAttestationPayload({
+            partner,
+            sequenceNumber: 2,
+            recipientExternalId: `recipient-two-${partner.slug}`,
+            recipientDisplayName: 'Batch Two',
+            recipientIdentifier: secondRecipientIdentifier,
+            address: secondAddress,
+            issuedAt,
+            effectiveFrom,
+          }),
+        ],
+      })
+      .expect(201);
+
+    const batch = readApiObject<{
+      total: number;
+      accepted: number;
+      duplicates: number;
+      failed: number;
+      results: Array<{ status: string; sequenceNumber: string }>;
+    }>(response.body as unknown);
+
+    expect(batch).toMatchObject({
+      total: 2,
+      accepted: 2,
+      duplicates: 0,
+      failed: 0,
+    });
+    expect(batch.results.map((result) => result.status)).toEqual([
+      'ACCEPTED',
+      'ACCEPTED',
+    ]);
+
+    const resolutionResponse = await request(app.getHttpServer())
+      .post('/v1/resolution/resolve')
+      .set('Authorization', `Bearer ${partner.credentialSecret}`)
+      .send({
+        recipientIdentifier: secondRecipientIdentifier,
+        chain: 'ethereum',
+        asset: 'USDC',
+      })
+      .expect(201);
+
+    const resolution = readApiObject<{
+      verified: boolean;
+      address: string | null;
+    }>(resolutionResponse.body as unknown);
+
+    expect(resolution).toMatchObject({
+      verified: true,
+      address: secondAddress,
+    });
+  });
+
+  it('reports batch attestation item failures without rejecting accepted rows', async () => {
+    const partner = await createAttestationPartnerContext([
+      'attestations:write',
+    ]);
+    const issuedAt = new Date().toISOString();
+    const effectiveFrom = new Date().toISOString();
+
+    const response = await request(app.getHttpServer())
+      .post('/v1/attestations/batch')
+      .set('Authorization', `Bearer ${partner.credentialSecret}`)
+      .set('X-Request-Nonce', `nonce-${createUniqueSuffix()}`)
+      .set('X-Request-Timestamp', new Date().toISOString())
+      .send({
+        attestations: [
+          createSignedAttestationPayload({
+            partner,
+            sequenceNumber: 1,
+            recipientExternalId: `recipient-good-${partner.slug}`,
+            recipientDisplayName: 'Batch Good',
+            recipientIdentifier: `batch-good@${partner.slug}`,
+            address: randomEvmAddress(),
+            issuedAt,
+            effectiveFrom,
+          }),
+          createSignedAttestationPayload({
+            partner,
+            sequenceNumber: 2,
+            recipientExternalId: `recipient-bad-${partner.slug}`,
+            recipientDisplayName: 'Batch Bad',
+            recipientIdentifier: `batch-bad@${partner.slug}`,
+            address: randomEvmAddress(),
+            issuedAt,
+            effectiveFrom,
+            contractAddress: '0x0000000000000000000000000000000000000001',
+          }),
+        ],
+      })
+      .expect(201);
+
+    const batch = readApiObject<{
+      total: number;
+      accepted: number;
+      duplicates: number;
+      failed: number;
+      results: Array<{
+        status: string;
+        error?: { statusCode: number; message: string };
+      }>;
+    }>(response.body as unknown);
+
+    expect(batch).toMatchObject({
+      total: 2,
+      accepted: 1,
+      duplicates: 0,
+      failed: 1,
+    });
+    expect(batch.results[0]?.status).toBe('ACCEPTED');
+    expect(batch.results[1]?.status).toBe('FAILED');
+    expect(batch.results[1]?.error).toMatchObject({
+      statusCode: 400,
+      message:
+        'The asset-network corridor is not enabled for attestation ingestion.',
+    });
+  });
+
+  it('rejects replayed attestation batches that reuse a nonce', async () => {
+    const partner = await createAttestationPartnerContext([
+      'attestations:write',
+    ]);
+    const attestationPayload = createSignedAttestationPayload({
+      partner,
+      sequenceNumber: 1,
+      recipientExternalId: `recipient-${partner.slug}`,
+      recipientDisplayName: 'Batch Replay User',
+      recipientIdentifier: `batch-replay@${partner.slug}`,
+      address: randomEvmAddress(),
+      issuedAt: new Date().toISOString(),
+      effectiveFrom: new Date().toISOString(),
+    });
+    const replayNonce = `nonce-${createUniqueSuffix()}`;
+    const requestTimestamp = new Date().toISOString();
+
+    await request(app.getHttpServer())
+      .post('/v1/attestations/batch')
+      .set('Authorization', `Bearer ${partner.credentialSecret}`)
+      .set('X-Request-Nonce', replayNonce)
+      .set('X-Request-Timestamp', requestTimestamp)
+      .send({
+        attestations: [attestationPayload],
+      })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post('/v1/attestations/batch')
+      .set('Authorization', `Bearer ${partner.credentialSecret}`)
+      .set('X-Request-Nonce', replayNonce)
+      .set('X-Request-Timestamp', requestTimestamp)
+      .send({
+        attestations: [attestationPayload],
+      })
+      .expect(409);
+  });
+
   it('rejects stale attestation timestamps', async () => {
     const partner = await createAttestationPartnerContext([
       'attestations:write',

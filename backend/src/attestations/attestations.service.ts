@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -15,6 +16,7 @@ import {
   VerificationStatus,
   WebhookEventType,
 } from '@prisma/client';
+import { createHash } from 'node:crypto';
 import { NormalizationService } from '../common/normalization/normalization.service';
 import {
   EncryptedSubmissionService,
@@ -40,6 +42,7 @@ import {
   verifyAttestationSignature,
 } from './attestation-payload';
 import type { AuthenticatedPartner } from '../auth/authenticated-partner.interface';
+import { CreateAttestationBatchDto } from './dto/create-attestation-batch.dto';
 import { CreateAttestationDto } from './dto/create-attestation.dto';
 
 interface NormalizedAttestationFields {
@@ -69,6 +72,52 @@ type ResolvedCreateAttestationDto = Omit<
   address: string;
 };
 
+interface AttestationReplayHeaders {
+  requestNonce: string | undefined;
+  requestTimestamp: string | undefined;
+}
+
+interface CreateAttestationRecordOptions {
+  enforceReplayProtection: boolean;
+  processWebhookDeliveries: boolean;
+  requestReplayHeaders?: AttestationReplayHeaders;
+}
+
+export interface AttestationRecordResponse {
+  id: string;
+  sequenceNumber: string;
+  status?: VerificationStatus;
+  verificationStatus?: VerificationStatus;
+  partner?: string;
+  recipientIdentifier?: string;
+  chain?: string;
+  asset?: string;
+  address?: string;
+}
+
+interface CreateAttestationRecordResult {
+  duplicate: boolean;
+  response: AttestationRecordResponse;
+}
+
+export type BatchAttestationResult =
+  | {
+      index: number;
+      status: 'ACCEPTED' | 'DUPLICATE';
+      attestationId: string;
+      sequenceNumber: string;
+      verificationStatus: VerificationStatus | null;
+    }
+  | {
+      index: number;
+      status: 'FAILED';
+      sequenceNumber: string;
+      error: {
+        statusCode: number;
+        message: string;
+      };
+    };
+
 @Injectable()
 export class AttestationsService {
   constructor(
@@ -86,11 +135,118 @@ export class AttestationsService {
   async createAttestation(
     createAttestationDto: CreateAttestationDto,
     authenticatedPartner: AuthenticatedPartner,
-    requestReplayHeaders: {
-      requestNonce: string | undefined;
-      requestTimestamp: string | undefined;
-    },
+    requestReplayHeaders: AttestationReplayHeaders,
   ) {
+    const result = await this.createAttestationRecord(
+      createAttestationDto,
+      authenticatedPartner,
+      {
+        enforceReplayProtection: true,
+        processWebhookDeliveries: true,
+        requestReplayHeaders,
+      },
+    );
+
+    return result.response;
+  }
+
+  async createAttestationBatch(
+    createAttestationBatchDto: CreateAttestationBatchDto,
+    authenticatedPartner: AuthenticatedPartner,
+    requestReplayHeaders: AttestationReplayHeaders,
+  ) {
+    if (
+      !Array.isArray(createAttestationBatchDto.attestations) ||
+      createAttestationBatchDto.attestations.length === 0
+    ) {
+      throw new BadRequestException(
+        'Batch attestation ingestion requires at least one attestation.',
+      );
+    }
+
+    if (createAttestationBatchDto.attestations.length > 100) {
+      throw new BadRequestException(
+        'Batch attestation ingestion accepts up to 100 attestations per request.',
+      );
+    }
+
+    await this.requestHardeningService.assertAttestationReplayProtection({
+      authenticatedPartner,
+      requestNonce: requestReplayHeaders.requestNonce,
+      requestTimestamp: requestReplayHeaders.requestTimestamp,
+      requestHash: this.hashBatchReplayPayload(
+        createAttestationBatchDto.attestations,
+      ),
+    });
+
+    const results: BatchAttestationResult[] = [];
+    let accepted = 0;
+    let duplicate = 0;
+    let failed = 0;
+
+    for (const [
+      index,
+      attestation,
+    ] of createAttestationBatchDto.attestations.entries()) {
+      try {
+        const result = await this.createAttestationRecord(
+          attestation,
+          authenticatedPartner,
+          {
+            enforceReplayProtection: false,
+            processWebhookDeliveries: false,
+          },
+        );
+
+        if (result.duplicate) {
+          duplicate += 1;
+        } else {
+          accepted += 1;
+        }
+
+        results.push({
+          index,
+          status: result.duplicate ? 'DUPLICATE' : 'ACCEPTED',
+          attestationId: result.response.id,
+          sequenceNumber: result.response.sequenceNumber,
+          verificationStatus:
+            result.response.status ??
+            result.response.verificationStatus ??
+            null,
+        });
+      } catch (error: unknown) {
+        failed += 1;
+        results.push({
+          index,
+          status: 'FAILED',
+          sequenceNumber: attestation.sequenceNumber.toString(),
+          error: this.serializeBatchError(error),
+        });
+      }
+    }
+
+    if (accepted + duplicate > 0) {
+      void this.webhooksService
+        .processPendingDeliveries({
+          limit: 100,
+        })
+        .catch(() => undefined);
+    }
+
+    return {
+      total: createAttestationBatchDto.attestations.length,
+      accepted,
+      duplicates: duplicate,
+      failed,
+      results,
+    };
+  }
+
+  private async createAttestationRecord(
+    createAttestationDto: CreateAttestationDto,
+    authenticatedPartner: AuthenticatedPartner,
+    options: CreateAttestationRecordOptions,
+  ): Promise<CreateAttestationRecordResult> {
     let normalizedFields: NormalizedAttestationFields | null = null;
     let materializedSensitiveFields: Pick<
       ResolvedCreateAttestationDto,
@@ -149,12 +305,14 @@ export class AttestationsService {
         );
       }
 
-      await this.requestHardeningService.assertAttestationReplayProtection({
-        authenticatedPartner,
-        requestNonce: requestReplayHeaders.requestNonce,
-        requestTimestamp: requestReplayHeaders.requestTimestamp,
-        requestHash: normalizedAttestationFields.payloadHash,
-      });
+      if (options.enforceReplayProtection) {
+        await this.requestHardeningService.assertAttestationReplayProtection({
+          authenticatedPartner,
+          requestNonce: options.requestReplayHeaders?.requestNonce,
+          requestTimestamp: options.requestReplayHeaders?.requestTimestamp,
+          requestHash: normalizedAttestationFields.payloadHash,
+        });
+      }
 
       const existingAttestation =
         await this.prismaService.attestation.findUnique({
@@ -177,9 +335,12 @@ export class AttestationsService {
         }
 
         return {
-          id: existingAttestation.id,
-          verificationStatus: existingAttestation.verificationStatus,
-          sequenceNumber: existingAttestation.sequenceNumber.toString(),
+          duplicate: true,
+          response: {
+            id: existingAttestation.id,
+            verificationStatus: existingAttestation.verificationStatus,
+            sequenceNumber: existingAttestation.sequenceNumber.toString(),
+          },
         };
       }
 
@@ -349,21 +510,26 @@ export class AttestationsService {
           };
         },
       );
-      void this.webhooksService
-        .processPendingDeliveries({
-          limit: 25,
-        })
-        .catch(() => undefined);
+      if (options.processWebhookDeliveries) {
+        void this.webhooksService
+          .processPendingDeliveries({
+            limit: 25,
+          })
+          .catch(() => undefined);
+      }
 
       return {
-        id: result.id,
-        partner: result.partner,
-        recipientIdentifier: result.recipientIdentifier,
-        chain: result.chain,
-        asset: result.asset,
-        address: result.address,
-        status: result.status,
-        sequenceNumber: result.sequenceNumber,
+        duplicate: false,
+        response: {
+          id: result.id,
+          partner: result.partner,
+          recipientIdentifier: result.recipientIdentifier,
+          chain: result.chain,
+          asset: result.asset,
+          address: result.address,
+          status: result.status,
+          sequenceNumber: result.sequenceNumber,
+        },
       };
     } catch (error: unknown) {
       await this.recordFailedAttestationIngestion(
@@ -375,6 +541,45 @@ export class AttestationsService {
       );
       throw error;
     }
+  }
+
+  private hashBatchReplayPayload(attestations: CreateAttestationDto[]): string {
+    return createHash('sha256')
+      .update(
+        JSON.stringify({
+          type: 'vervet.attestation.batch.v1',
+          attestations,
+        }),
+      )
+      .digest('hex');
+  }
+
+  private serializeBatchError(error: unknown) {
+    if (error instanceof HttpException) {
+      const response = error.getResponse();
+      let message = this.stringifyError(error);
+
+      if (
+        typeof response === 'object' &&
+        response !== null &&
+        'message' in response
+      ) {
+        const responseMessage = (response as { message: unknown }).message;
+        message = Array.isArray(responseMessage)
+          ? responseMessage.join('; ')
+          : String(responseMessage);
+      }
+
+      return {
+        statusCode: error.getStatus(),
+        message,
+      };
+    }
+
+    return {
+      statusCode: 500,
+      message: this.stringifyError(error),
+    };
   }
 
   private normalizeAttestationFields(
