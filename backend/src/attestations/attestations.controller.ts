@@ -37,6 +37,7 @@ export class AttestationsController {
   ) {
     const attestations = await this.attestationsService.listPartnerAttestations(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
       {
         asset: listAttestationsDto.asset?.trim(),
         attestationType: listAttestationsDto.attestationType,
@@ -63,6 +64,7 @@ export class AttestationsController {
   ) {
     const attestation = await this.attestationsService.getPartnerAttestation(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
       attestationId.trim(),
     );
 

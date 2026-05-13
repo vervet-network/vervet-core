@@ -11,6 +11,7 @@ import {
   IdentifierStatus,
   IdentifierVisibility,
   MemoPolicy,
+  PartnerEnvironment,
   PartnerFeedHealthStatus,
   PartnerOnboardingStage,
   PartnerPricingPlan,
@@ -1905,6 +1906,7 @@ async function ensureRecipientsForPartner(
   assetNetworks: Record<string, { id: string }>,
   sequenceOffset: number,
 ) {
+  const environment = PartnerEnvironment.SANDBOX;
   const records: Array<{
     recipient: Awaited<ReturnType<typeof prisma.recipient.upsert>>;
     identifier: Awaited<ReturnType<typeof prisma.recipientIdentifier.upsert>>;
@@ -1924,8 +1926,9 @@ async function ensureRecipientsForPartner(
 
     const recipient = await prisma.recipient.upsert({
       where: {
-        partnerId_externalRecipientId: {
+        partnerId_environment_externalRecipientId: {
           partnerId,
+          environment,
           externalRecipientId: recipientSeed.externalRecipientId,
         },
       },
@@ -1935,6 +1938,7 @@ async function ensureRecipientsForPartner(
       },
       create: {
         partnerId,
+        environment,
         externalRecipientId: recipientSeed.externalRecipientId,
         displayName: recipientSeed.displayName,
       },
@@ -1942,14 +1946,16 @@ async function ensureRecipientsForPartner(
 
     const identifier = await prisma.recipientIdentifier.upsert({
       where: {
-        partnerId_kind_normalizedValue: {
+        partnerId_environment_kind_normalizedValue: {
           partnerId,
+          environment,
           kind: IdentifierKind.PARTNER_HANDLE,
           normalizedValue: recipientSeed.identifier.toLowerCase(),
         },
       },
       update: {
         recipientId: recipient.id,
+        environment,
         rawValue: recipientSeed.identifier,
         status: IdentifierStatus.ACTIVE,
         visibility: IdentifierVisibility.RESOLVABLE,
@@ -1960,6 +1966,7 @@ async function ensureRecipientsForPartner(
       create: {
         recipientId: recipient.id,
         partnerId,
+        environment,
         kind: IdentifierKind.PARTNER_HANDLE,
         rawValue: recipientSeed.identifier,
         normalizedValue: recipientSeed.identifier.toLowerCase(),
@@ -1983,8 +1990,9 @@ async function ensureRecipientsForPartner(
 
     const destination = await prisma.recipientDestination.upsert({
       where: {
-        recipientId_assetNetworkId_addressNormalized_memoValue: {
+        recipientId_environment_assetNetworkId_addressNormalized_memoValue: {
           recipientId: recipient.id,
+          environment,
           assetNetworkId: assetNetwork.id,
           addressNormalized,
           memoValue: '',
@@ -1992,6 +2000,7 @@ async function ensureRecipientsForPartner(
       },
       update: {
         addressRaw: recipientSeed.destinationAddress,
+        environment,
         status: DestinationStatus.ACTIVE,
         isDefault: true,
         effectiveFrom,
@@ -2001,6 +2010,7 @@ async function ensureRecipientsForPartner(
       },
       create: {
         recipientId: recipient.id,
+        environment,
         assetNetworkId: assetNetwork.id,
         addressRaw: recipientSeed.destinationAddress,
         addressNormalized,
@@ -2029,13 +2039,15 @@ async function ensureRecipientsForPartner(
 
     const attestation = await prisma.attestation.upsert({
       where: {
-        partnerId_sequenceNumber: {
+        partnerId_environment_sequenceNumber: {
           partnerId,
+          environment,
           sequenceNumber: BigInt(sequenceOffset + index + 1),
         },
       },
       update: {
         signingKeyId,
+        environment,
         attestationType: AttestationType.DESTINATION_ASSIGNMENT,
         recipientId: recipient.id,
         identifierId: identifier.id,
@@ -2059,6 +2071,7 @@ async function ensureRecipientsForPartner(
       },
       create: {
         partnerId,
+        environment,
         signingKeyId,
         attestationType: AttestationType.DESTINATION_ASSIGNMENT,
         recipientId: recipient.id,

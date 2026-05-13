@@ -133,6 +133,7 @@ export class CircleBridgeKitService {
 
     await this.circleIntegrationEventsService.recordEvent({
       partnerId: context.authenticatedPartner.partnerId,
+      environment: context.authenticatedPartner.environment,
       product: 'BRIDGE_KIT',
       eventType: 'BRIDGE_KIT_TRANSFER',
       mode,

@@ -164,6 +164,7 @@ export class CirclePaymasterService {
 
     await this.circleIntegrationEventsService.recordEvent({
       partnerId: context.authenticatedPartner.partnerId,
+      environment: context.authenticatedPartner.environment,
       product: 'PAYMASTER',
       eventType: 'PAYMASTER_USER_OPERATION',
       mode: entryPointVersion,

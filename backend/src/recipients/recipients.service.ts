@@ -10,6 +10,7 @@ import {
   IdentifierKind,
   IdentifierStatus,
   IdentifierVisibility,
+  PartnerEnvironment,
   PartnerStatus,
   Prisma,
   RecipientStatus,
@@ -27,12 +28,14 @@ import { UpdateRecipientDto } from './dto/update-recipient.dto';
 
 interface UpsertRecipientParams {
   partnerId: string;
+  environment: PartnerEnvironment;
   externalRecipientId: string;
   displayName?: string;
 }
 
 interface UpsertIdentifierParams {
   partnerId: string;
+  environment: PartnerEnvironment;
   recipientId: string;
   kind: IdentifierKind;
   value: string;
@@ -40,6 +43,7 @@ interface UpsertIdentifierParams {
 
 interface ActiveDestinationsParams {
   recipientId: string;
+  environment: PartnerEnvironment;
   assetNetworkId: string;
   now: Date;
 }
@@ -67,8 +71,9 @@ export class RecipientsService {
 
     return database.recipient.upsert({
       where: {
-        partnerId_externalRecipientId: {
+        partnerId_environment_externalRecipientId: {
           partnerId: params.partnerId,
+          environment: params.environment,
           externalRecipientId,
         },
       },
@@ -79,6 +84,7 @@ export class RecipientsService {
       },
       create: {
         partnerId: params.partnerId,
+        environment: params.environment,
         externalRecipientId,
         displayName: null,
         displayNameCiphertext: this.sealOptionalString(displayName),
@@ -101,6 +107,7 @@ export class RecipientsService {
     const existingIdentifier = await database.recipientIdentifier.findFirst({
       where: {
         partnerId: params.partnerId,
+        environment: params.environment,
         kind: params.kind,
         OR: [
           {
@@ -139,6 +146,7 @@ export class RecipientsService {
       data: {
         recipientId: params.recipientId,
         partnerId: params.partnerId,
+        environment: params.environment,
         kind: params.kind,
         rawValue: null,
         rawValueCiphertext: this.sealOptionalString(rawValue),
@@ -152,7 +160,10 @@ export class RecipientsService {
     });
   }
 
-  async findResolvableIdentifier(normalizedIdentifier: string) {
+  async findResolvableIdentifier(
+    normalizedIdentifier: string,
+    environment: PartnerEnvironment,
+  ) {
     const normalizedValueBlindIndex =
       this.buildIdentifierBlindIndex(normalizedIdentifier);
 
@@ -166,6 +177,7 @@ export class RecipientsService {
             normalizedValue: normalizedIdentifier,
           },
         ],
+        environment,
         status: IdentifierStatus.ACTIVE,
         visibility: IdentifierVisibility.RESOLVABLE,
         recipient: {
@@ -189,6 +201,7 @@ export class RecipientsService {
     return this.prismaService.recipientDestination.findMany({
       where: {
         recipientId: params.recipientId,
+        environment: params.environment,
         assetNetworkId: params.assetNetworkId,
         status: DestinationStatus.ACTIVE,
         effectiveFrom: {
@@ -218,12 +231,14 @@ export class RecipientsService {
 
   async listPartnerRecipients(
     partnerId: string,
+    environment: PartnerEnvironment,
     params: ListPartnerRecipientsParams,
   ) {
     const now = new Date();
     const recipients = await this.prismaService.recipient.findMany({
       where: {
         partnerId,
+        environment,
         ...(params.status
           ? {
               status: params.status,
@@ -255,12 +270,17 @@ export class RecipientsService {
     return recipients.map((recipient) => this.serializeRecipient(recipient));
   }
 
-  async getPartnerRecipient(partnerId: string, recipientId: string) {
+  async getPartnerRecipient(
+    partnerId: string,
+    environment: PartnerEnvironment,
+    recipientId: string,
+  ) {
     const now = new Date();
     const recipient = await this.prismaService.recipient.findFirst({
       where: {
         id: recipientId,
         partnerId,
+        environment,
       },
       include: {
         identifiers: {
@@ -290,6 +310,7 @@ export class RecipientsService {
         where: {
           recipientId,
           partnerId,
+          environment,
         },
         orderBy: {
           issuedAt: 'desc',
@@ -308,6 +329,7 @@ export class RecipientsService {
         where: {
           resolvedRecipientId: recipientId,
           requesterPartnerId: partnerId,
+          environment,
         },
         orderBy: {
           requestedAt: 'desc',
@@ -347,6 +369,7 @@ export class RecipientsService {
 
   async createPartnerRecipient(
     partnerId: string,
+    environment: PartnerEnvironment,
     createRecipientDto: CreateRecipientDto,
   ) {
     const externalRecipientId = createRecipientDto.externalRecipientId.trim();
@@ -367,8 +390,9 @@ export class RecipientsService {
 
     const existingRecipient = await this.prismaService.recipient.findUnique({
       where: {
-        partnerId_externalRecipientId: {
+        partnerId_environment_externalRecipientId: {
           partnerId,
+          environment,
           externalRecipientId,
         },
       },
@@ -388,6 +412,7 @@ export class RecipientsService {
       await this.prismaService.recipientIdentifier.findFirst({
         where: {
           partnerId,
+          environment,
           kind: identifierKind,
           OR: [
             {
@@ -411,6 +436,7 @@ export class RecipientsService {
         const recipient = await transaction.recipient.create({
           data: {
             partnerId,
+            environment,
             externalRecipientId,
             displayName: null,
             displayNameCiphertext: this.sealOptionalString(displayName),
@@ -425,6 +451,7 @@ export class RecipientsService {
         await transaction.recipientIdentifier.create({
           data: {
             partnerId,
+            environment,
             recipientId: recipient.id,
             kind: identifierKind,
             rawValue: null,
@@ -444,6 +471,7 @@ export class RecipientsService {
 
     const hydratedRecipient = await this.getPartnerRecipient(
       partnerId,
+      environment,
       createdRecipient.id,
     );
 
@@ -456,6 +484,7 @@ export class RecipientsService {
 
   async updatePartnerRecipient(
     partnerId: string,
+    environment: PartnerEnvironment,
     recipientId: string,
     updateRecipientDto: UpdateRecipientDto,
   ) {
@@ -463,6 +492,7 @@ export class RecipientsService {
       where: {
         id: recipientId,
         partnerId,
+        environment,
       },
     });
 
@@ -499,6 +529,7 @@ export class RecipientsService {
 
     const updatedRecipient = await this.getPartnerRecipient(
       partnerId,
+      environment,
       recipientId,
     );
 
@@ -509,11 +540,16 @@ export class RecipientsService {
     return updatedRecipient;
   }
 
-  async disablePartnerRecipient(partnerId: string, recipientId: string) {
+  async disablePartnerRecipient(
+    partnerId: string,
+    environment: PartnerEnvironment,
+    recipientId: string,
+  ) {
     const recipient = await this.prismaService.recipient.findFirst({
       where: {
         id: recipientId,
         partnerId,
+        environment,
       },
     });
 
@@ -536,6 +572,7 @@ export class RecipientsService {
 
     const updatedRecipient = await this.getPartnerRecipient(
       partnerId,
+      environment,
       recipientId,
     );
 

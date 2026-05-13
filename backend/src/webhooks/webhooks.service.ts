@@ -9,6 +9,7 @@ import { BlockList, isIP } from 'node:net';
 import {
   AuditActorType,
   DeliveryStatus,
+  PartnerEnvironment,
   type Prisma,
   WebhookEventType,
   WebhookStatus,
@@ -37,6 +38,7 @@ import {
 
 interface DispatchWebhookEventParams {
   partnerId: string;
+  environment: PartnerEnvironment;
   eventType: WebhookEventType;
   payload: Prisma.InputJsonValue;
 }
@@ -87,16 +89,21 @@ export class WebhooksService {
     private readonly auditService: AuditService,
   ) {}
 
-  async listWebhookEndpoints(partnerId: string) {
+  async listWebhookEndpoints(
+    partnerId: string,
+    environment: PartnerEnvironment,
+  ) {
     return this.prismaService.webhookEndpoint.findMany({
       where: {
         partnerId,
+        environment,
       },
       orderBy: {
         createdAt: 'desc',
       },
       select: {
         id: true,
+        environment: true,
         label: true,
         url: true,
         eventTypes: true,
@@ -109,14 +116,20 @@ export class WebhooksService {
     });
   }
 
-  async getWebhookEndpointDetail(partnerId: string, endpointId: string) {
+  async getWebhookEndpointDetail(
+    partnerId: string,
+    environment: PartnerEnvironment,
+    endpointId: string,
+  ) {
     const endpoint = await this.prismaService.webhookEndpoint.findFirst({
       where: {
         id: endpointId,
         partnerId,
+        environment,
       },
       select: {
         id: true,
+        environment: true,
         label: true,
         url: true,
         eventTypes: true,
@@ -132,6 +145,7 @@ export class WebhooksService {
           take: 10,
           select: {
             id: true,
+            environment: true,
             eventType: true,
             status: true,
             attemptCount: true,
@@ -155,6 +169,7 @@ export class WebhooksService {
         by: ['status'],
         where: {
           endpointId,
+          environment,
         },
         _count: {
           _all: true,
@@ -185,13 +200,16 @@ export class WebhooksService {
 
   async listWebhookDeliveries(
     partnerId: string,
+    environment: PartnerEnvironment,
     params: ListWebhookDeliveriesParams,
   ) {
     return this.prismaService.webhookDelivery.findMany({
       where: {
         endpoint: {
           partnerId,
+          environment,
         },
+        environment,
         endpointId: params.endpointId,
         eventType: params.eventType,
         status: params.status,
@@ -202,6 +220,7 @@ export class WebhooksService {
       take: params.limit,
       select: {
         id: true,
+        environment: true,
         endpointId: true,
         eventType: true,
         status: true,
@@ -222,18 +241,25 @@ export class WebhooksService {
     });
   }
 
-  async getWebhookDeliveryDetail(partnerId: string, deliveryId: string) {
+  async getWebhookDeliveryDetail(
+    partnerId: string,
+    environment: PartnerEnvironment,
+    deliveryId: string,
+  ) {
     const delivery = await this.prismaService.webhookDelivery.findFirst({
       where: {
         id: deliveryId,
+        environment,
         endpoint: {
           partnerId,
+          environment,
         },
       },
       include: {
         endpoint: {
           select: {
             id: true,
+            environment: true,
             label: true,
             url: true,
             eventTypes: true,
@@ -281,6 +307,7 @@ export class WebhooksService {
       const endpoint = await transaction.webhookEndpoint.create({
         data: {
           partnerId: authenticatedPartner.partnerId,
+          environment: authenticatedPartner.environment,
           label: createWebhookEndpointDto.label.trim(),
           url: normalizedUrl,
           eventTypes: this.normalizeWebhookEventTypes(
@@ -292,6 +319,7 @@ export class WebhooksService {
         },
         select: {
           id: true,
+          environment: true,
           label: true,
           url: true,
           eventTypes: true,
@@ -349,6 +377,7 @@ export class WebhooksService {
   ) {
     const existingEndpoint = await this.getPartnerWebhookEndpoint(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
       endpointId,
     );
     const updateData = await this.buildWebhookEndpointUpdateData(
@@ -369,6 +398,7 @@ export class WebhooksService {
         data: updateData,
         select: {
           id: true,
+          environment: true,
           label: true,
           url: true,
           eventTypes: true,
@@ -439,6 +469,7 @@ export class WebhooksService {
   ) {
     const existingEndpoint = await this.getPartnerWebhookEndpoint(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
       endpointId,
     );
 
@@ -465,6 +496,7 @@ export class WebhooksService {
         },
         select: {
           id: true,
+          environment: true,
           label: true,
           url: true,
           eventTypes: true,
@@ -506,6 +538,7 @@ export class WebhooksService {
   ) {
     const endpoint = await this.getPartnerWebhookEndpoint(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
       endpointId,
     );
     const payload = JSON.stringify({
@@ -595,8 +628,10 @@ export class WebhooksService {
     const delivery = await this.prismaService.webhookDelivery.findFirst({
       where: {
         id: deliveryId,
+        environment: authenticatedPartner.environment,
         endpoint: {
           partnerId: authenticatedPartner.partnerId,
+          environment: authenticatedPartner.environment,
         },
       },
       include: {
@@ -628,6 +663,7 @@ export class WebhooksService {
     const replayedDelivery = await this.prismaService.webhookDelivery.create({
       data: {
         endpointId: delivery.endpointId,
+        environment: authenticatedPartner.environment,
         eventType: delivery.eventType,
         payload: {},
         payloadCiphertext: this.sealJsonValue(payload),
@@ -664,6 +700,7 @@ export class WebhooksService {
 
     return this.getWebhookDeliveryDetail(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
       replayedDelivery.id,
     );
   }
@@ -688,6 +725,7 @@ export class WebhooksService {
     const endpoints = await database.webhookEndpoint.findMany({
       where: {
         partnerId: params.partnerId,
+        environment: params.environment,
         status: WebhookStatus.ACTIVE,
         eventTypes: {
           has: params.eventType,
@@ -709,6 +747,7 @@ export class WebhooksService {
     const createdDeliveries = await database.webhookDelivery.createMany({
       data: endpoints.map((endpoint) => ({
         endpointId: endpoint.id,
+        environment: params.environment,
         eventType: params.eventType,
         payload: {},
         payloadCiphertext: this.sealJsonValue(payload),
@@ -1142,15 +1181,18 @@ export class WebhooksService {
 
   private async getPartnerWebhookEndpoint(
     partnerId: string,
+    environment: PartnerEnvironment,
     endpointId: string,
   ) {
     const endpoint = await this.prismaService.webhookEndpoint.findFirst({
       where: {
         id: endpointId,
         partnerId,
+        environment,
       },
       select: {
         id: true,
+        environment: true,
         label: true,
         partnerId: true,
         url: true,

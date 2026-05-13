@@ -36,6 +36,7 @@ export class DestinationsController {
   ) {
     const destinations = await this.destinationsService.listPartnerDestinations(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
       listDestinationsDto,
     );
 
@@ -50,6 +51,7 @@ export class DestinationsController {
   ) {
     const destination = await this.destinationsService.getPartnerDestination(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
       destinationId.trim(),
     );
 
@@ -71,6 +73,7 @@ export class DestinationsController {
   ) {
     const destination = await this.destinationsService.createPartnerDestination(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
       createDestinationDto,
     );
 
@@ -88,6 +91,7 @@ export class DestinationsController {
   ) {
     const destination = await this.destinationsService.revokePartnerDestination(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
       destinationId.trim(),
     );
 
@@ -107,6 +111,7 @@ export class DestinationsController {
     const destination =
       await this.destinationsService.replacePartnerDestination(
         authenticatedPartner.partnerId,
+        authenticatedPartner.environment,
         destinationId.trim(),
         replaceDestinationDto,
       );

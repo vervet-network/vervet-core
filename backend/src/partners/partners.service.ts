@@ -9,6 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import {
   AuditActorType,
+  PartnerEnvironment,
   PartnerFeedHealthStatus,
   Partner,
   PartnerOnboardingStage,
@@ -84,6 +85,7 @@ import {
 
 const partnerApiCredentialSelect = {
   id: true,
+  environment: true,
   label: true,
   keyPrefix: true,
   scopes: true,
@@ -407,7 +409,10 @@ interface PartnerBillingUsageSummary {
   circleRailVerifications: number;
 }
 
-type IssueCredentialInput = Pick<CreateApiCredentialDto, 'label' | 'scopes'> &
+type IssueCredentialInput = Pick<
+  CreateApiCredentialDto,
+  'environment' | 'label' | 'scopes'
+> &
   Partial<Pick<CreateApiCredentialDto, 'partnerSlug'>>;
 
 type RegisterKeyInput = Pick<
@@ -2549,6 +2554,11 @@ export class PartnersService {
       );
     }
 
+    this.assertPartnerEnvironmentEnabled(
+      apiCredential.partner,
+      apiCredential.environment,
+    );
+
     await this.maybeRecordCredentialUse(apiCredential.id);
     const pricingPlan = getPartnerPricingPlanDefinition(
       apiCredential.partner.pricingPlan,
@@ -2562,6 +2572,7 @@ export class PartnersService {
       partnerId: apiCredential.partnerId,
       partnerSlug: apiCredential.partner.slug,
       partnerStatus: apiCredential.partner.status,
+      environment: apiCredential.environment,
       partnerPricingPlan: apiCredential.partner.pricingPlan,
       partnerCapabilities: this.buildPartnerCapabilities(apiCredential.partner),
       partnerPlanEntitlements: pricingPlan.entitlements,
@@ -2597,10 +2608,14 @@ export class PartnersService {
     }
 
     const label = createApiCredentialDto.label.trim();
+    const environment =
+      createApiCredentialDto.environment ?? PartnerEnvironment.SANDBOX;
 
     if (label.length === 0) {
       throw new BadRequestException('Credential label is required.');
     }
+
+    this.assertCredentialEnvironmentCanBeIssued(partner, environment);
 
     const scopes = normalizeCredentialScopes(
       createApiCredentialDto.scopes ?? defaultCredentialScopes,
@@ -2622,6 +2637,7 @@ export class PartnersService {
               await transaction.partnerApiCredential.create({
                 data: {
                   partnerId: partner.id,
+                  environment,
                   label,
                   keyPrefix: generatedCredential.keyPrefix,
                   secretHash: generatedCredential.secretHash,
@@ -2644,6 +2660,7 @@ export class PartnersService {
                 entityId: createdCredential.id,
                 summary: `Issued API credential '${createdCredential.label}' for partner '${partner.slug}'.`,
                 metadata: {
+                  environment: createdCredential.environment,
                   keyPrefix: createdCredential.keyPrefix,
                   partnerSlug: partner.slug,
                   scopes: createdCredential.scopes,
@@ -2819,6 +2836,9 @@ export class PartnersService {
       partnerId: dashboardSession.partnerUser.partnerId,
       partnerSlug: dashboardSession.partnerUser.partner.slug,
       partnerStatus: dashboardSession.partnerUser.partner.status,
+      environment: this.resolveDashboardSessionEnvironment(
+        dashboardSession.partnerUser.partner,
+      ),
       partnerPricingPlan: dashboardSession.partnerUser.partner.pricingPlan,
       partnerCapabilities: this.buildPartnerCapabilities(
         dashboardSession.partnerUser.partner,
@@ -3090,6 +3110,7 @@ export class PartnersService {
 
     const billingPeriodWhere = {
       requesterPartnerId: partnerId,
+      environment: PartnerEnvironment.PRODUCTION,
       requestedAt: {
         gte: billingPeriodStart,
         lt: billingPeriodEnd,
@@ -3408,6 +3429,56 @@ export class PartnersService {
     };
   }
 
+  private assertPartnerEnvironmentEnabled(
+    partner: Pick<Partner, 'productionEnabled' | 'sandboxEnabled' | 'slug'>,
+    environment: PartnerEnvironment,
+  ): void {
+    if (environment === PartnerEnvironment.PRODUCTION) {
+      if (!partner.productionEnabled) {
+        throw new ForbiddenException(
+          `Partner '${partner.slug}' is not enabled for production access.`,
+        );
+      }
+
+      return;
+    }
+
+    if (!partner.sandboxEnabled) {
+      throw new ForbiddenException(
+        `Partner '${partner.slug}' is not enabled for sandbox access.`,
+      );
+    }
+  }
+
+  private assertCredentialEnvironmentCanBeIssued(
+    partner: Pick<Partner, 'productionEnabled' | 'sandboxEnabled' | 'slug'>,
+    environment: PartnerEnvironment,
+  ): void {
+    try {
+      this.assertPartnerEnvironmentEnabled(partner, environment);
+    } catch (error: unknown) {
+      if (error instanceof ForbiddenException) {
+        throw new BadRequestException(error.message);
+      }
+
+      throw error;
+    }
+  }
+
+  private resolveDashboardSessionEnvironment(
+    partner: Pick<Partner, 'productionEnabled' | 'sandboxEnabled'>,
+  ): PartnerEnvironment {
+    if (partner.sandboxEnabled) {
+      return PartnerEnvironment.SANDBOX;
+    }
+
+    if (partner.productionEnabled) {
+      return PartnerEnvironment.PRODUCTION;
+    }
+
+    return PartnerEnvironment.SANDBOX;
+  }
+
   private buildPartnerBillingSummary(
     partner: Pick<
       Partner,
@@ -3509,6 +3580,17 @@ export class PartnersService {
     return partner.dataPartnerEnabled || partner.fullAttestationPartnerEnabled;
   }
 
+  private canIssueApiCredentials(
+    partner: Pick<
+      Partner,
+      | 'apiConsumerEnabled'
+      | 'dataPartnerEnabled'
+      | 'fullAttestationPartnerEnabled'
+    >,
+  ): boolean {
+    return partner.apiConsumerEnabled || this.isDataContributorPartner(partner);
+  }
+
   private buildPartnerOnboardingSummary(
     partner: Partner,
     counts: PartnerOperationalCounts,
@@ -3534,11 +3616,15 @@ export class PartnersService {
     ].filter((task): task is string => task !== null);
 
     const blockedTasks = [
-      !partner.apiConsumerEnabled ? 'api_consumer_capability_disabled' : null,
+      !this.canIssueApiCredentials(partner)
+        ? 'api_consumer_capability_disabled'
+        : null,
       !this.isDataContributorPartner(partner)
         ? 'data_partner_capability_disabled'
         : null,
-      !partner.webhooksEnabled ? 'webhooks_capability_disabled' : null,
+      this.isDataContributorPartner(partner) && !partner.webhooksEnabled
+        ? 'webhooks_capability_disabled'
+        : null,
       !partner.sandboxEnabled ? 'sandbox_capability_disabled' : null,
       latestProductionApprovalRequest?.status ===
       ProductionApprovalRequestStatus.PENDING
@@ -3660,18 +3746,25 @@ export class PartnersService {
       return 'await_production_review';
     }
 
-    if (partner.apiConsumerEnabled && counts.activeCredentialCount === 0) {
-      return 'create_api_key';
-    }
-
     if (
-      (partner.dataPartnerEnabled || partner.fullAttestationPartnerEnabled) &&
+      this.isDataContributorPartner(partner) &&
       counts.activeSigningKeyCount === 0
     ) {
       return 'register_signing_key';
     }
 
-    if (partner.webhooksEnabled && counts.activeWebhookCount === 0) {
+    if (
+      this.canIssueApiCredentials(partner) &&
+      counts.activeCredentialCount === 0
+    ) {
+      return 'create_api_key';
+    }
+
+    if (
+      this.isDataContributorPartner(partner) &&
+      partner.webhooksEnabled &&
+      counts.activeWebhookCount === 0
+    ) {
       return 'configure_webhook';
     }
 

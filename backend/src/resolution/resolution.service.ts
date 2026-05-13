@@ -11,6 +11,7 @@ import { ConfigService } from '@nestjs/config';
 import {
   AuditActorType,
   DestinationStatus,
+  PartnerEnvironment,
   PartnerStatus,
   Prisma,
   QueryType,
@@ -262,6 +263,7 @@ export class ResolutionService {
     });
     const idempotentResponse = await this.getStoredResolveResponse({
       partnerId: requestContext.authenticatedPartner.partnerId,
+      environment: requestContext.authenticatedPartner.environment,
       idempotencyKey: requestContext.idempotencyKey,
       requestFingerprint,
     });
@@ -299,7 +301,10 @@ export class ResolutionService {
       });
     }
 
-    const lookup = await this.lookupVerifiedDestination(lookupInput);
+    const lookup = await this.lookupVerifiedDestination(
+      lookupInput,
+      requestContext.authenticatedPartner.environment,
+    );
     const response: ResolveResponse = {
       lookupDirection: 'FORWARD_LOOKUP',
       disclosureMode: lookup.disclosureMode ?? 'VERIFICATION_ONLY',
@@ -319,6 +324,7 @@ export class ResolutionService {
       await this.recordResolutionRequest({
         queryType: QueryType.RESOLVE,
         requesterPartnerId: requestContext.authenticatedPartner.partnerId,
+        environment: requestContext.authenticatedPartner.environment,
         recipientIdentifier: lookupInput.recipientIdentifierInput,
         recipientIdentifierNormalized:
           lookupInput.recipientIdentifierNormalized,
@@ -342,6 +348,7 @@ export class ResolutionService {
     } catch (error: unknown) {
       const concurrentIdempotentResponse = await this.getStoredResolveResponse({
         partnerId: requestContext.authenticatedPartner.partnerId,
+        environment: requestContext.authenticatedPartner.environment,
         idempotencyKey: requestContext.idempotencyKey,
         requestFingerprint,
       });
@@ -389,6 +396,7 @@ export class ResolutionService {
     });
     const idempotentResponse = await this.getStoredConfirmResponse({
       partnerId: requestContext.authenticatedPartner.partnerId,
+      environment: requestContext.authenticatedPartner.environment,
       idempotencyKey: requestContext.idempotencyKey,
       requestFingerprint,
     });
@@ -425,7 +433,10 @@ export class ResolutionService {
       });
     }
 
-    const lookup = await this.lookupRecipientConfirmation(lookupInput);
+    const lookup = await this.lookupRecipientConfirmation(
+      lookupInput,
+      requestContext.authenticatedPartner.environment,
+    );
     const response: ConfirmResponse = {
       lookupDirection: 'REVERSE_LOOKUP',
       disclosureMode: lookup.disclosureMode ?? 'VERIFICATION_ONLY',
@@ -447,6 +458,7 @@ export class ResolutionService {
       await this.recordResolutionRequest({
         queryType: QueryType.CONFIRM_ADDRESS,
         requesterPartnerId: requestContext.authenticatedPartner.partnerId,
+        environment: requestContext.authenticatedPartner.environment,
         recipientIdentifier:
           lookup.recipientDisplayName ??
           lookupInput.platformInput ??
@@ -472,6 +484,7 @@ export class ResolutionService {
     } catch (error: unknown) {
       const concurrentIdempotentResponse = await this.getStoredConfirmResponse({
         partnerId: requestContext.authenticatedPartner.partnerId,
+        environment: requestContext.authenticatedPartner.environment,
         idempotencyKey: requestContext.idempotencyKey,
         requestFingerprint,
       });
@@ -531,6 +544,7 @@ export class ResolutionService {
     });
     const idempotentResponse = await this.getStoredVerifyResponse({
       partnerId: requestContext.authenticatedPartner.partnerId,
+      environment: requestContext.authenticatedPartner.environment,
       idempotencyKey: requestContext.idempotencyKey,
       requestFingerprint,
     });
@@ -558,6 +572,7 @@ export class ResolutionService {
         await this.recordResolutionRequest({
           queryType: QueryType.VERIFY_ADDRESS,
           requesterPartnerId: requestContext.authenticatedPartner.partnerId,
+          environment: requestContext.authenticatedPartner.environment,
           recipientIdentifier: lookupInput.recipientIdentifierInput,
           recipientIdentifierNormalized:
             lookupInput.recipientIdentifierNormalized,
@@ -591,6 +606,7 @@ export class ResolutionService {
         const concurrentIdempotentResponse = await this.getStoredVerifyResponse(
           {
             partnerId: requestContext.authenticatedPartner.partnerId,
+            environment: requestContext.authenticatedPartner.environment,
             idempotencyKey: requestContext.idempotencyKey,
             requestFingerprint,
           },
@@ -634,7 +650,10 @@ export class ResolutionService {
       });
     }
 
-    const lookup = await this.lookupVerifiedDestination(lookupInput);
+    const lookup = await this.lookupVerifiedDestination(
+      lookupInput,
+      requestContext.authenticatedPartner.environment,
+    );
     const flags = [...lookup.flags];
     let riskLevel = lookup.riskLevel;
     let recommendation = lookup.recommendation;
@@ -682,6 +701,7 @@ export class ResolutionService {
       await this.recordResolutionRequest({
         queryType: QueryType.VERIFY_ADDRESS,
         requesterPartnerId: requestContext.authenticatedPartner.partnerId,
+        environment: requestContext.authenticatedPartner.environment,
         recipientIdentifier: lookupInput.recipientIdentifierInput,
         recipientIdentifierNormalized:
           lookupInput.recipientIdentifierNormalized,
@@ -713,6 +733,7 @@ export class ResolutionService {
     } catch (error: unknown) {
       const concurrentIdempotentResponse = await this.getStoredVerifyResponse({
         partnerId: requestContext.authenticatedPartner.partnerId,
+        environment: requestContext.authenticatedPartner.environment,
         idempotencyKey: requestContext.idempotencyKey,
         requestFingerprint,
       });
@@ -785,6 +806,7 @@ export class ResolutionService {
     const batchRun = await this.prismaService.resolutionBatchRun.create({
       data: {
         partnerId: requestContext.authenticatedPartner.partnerId,
+        environment: requestContext.authenticatedPartner.environment,
         requestedByUserId: requestContext.authenticatedPartner.partnerUserId,
         inputFormat: batchVerifyDto.inputFormat,
         chainInput: normalizedChain,
@@ -851,6 +873,7 @@ export class ResolutionService {
             batchVerifyDto.chain,
             batchVerifyDto.asset,
             rowAddressInput,
+            requestContext.authenticatedPartner.environment,
           );
           const requestFingerprint = this.buildRequestFingerprint({
             queryType: QueryType.BATCH_VERIFY,
@@ -866,6 +889,7 @@ export class ResolutionService {
           const request = await this.recordResolutionRequest({
             queryType: QueryType.BATCH_VERIFY,
             requesterPartnerId: requestContext.authenticatedPartner.partnerId,
+            environment: requestContext.authenticatedPartner.environment,
             resolutionBatchRunId: batchRun.id,
             recipientIdentifier: rowRecipientIdentifierInput,
             recipientIdentifierNormalized:
@@ -948,6 +972,7 @@ export class ResolutionService {
             batchVerifyDto.chain,
             batchVerifyDto.asset,
             rowAddressInput,
+            requestContext.authenticatedPartner.environment,
           );
           const requestFingerprint = this.buildRequestFingerprint({
             queryType: QueryType.BATCH_VERIFY,
@@ -962,6 +987,7 @@ export class ResolutionService {
           const request = await this.recordResolutionRequest({
             queryType: QueryType.BATCH_VERIFY,
             requesterPartnerId: requestContext.authenticatedPartner.partnerId,
+            environment: requestContext.authenticatedPartner.environment,
             resolutionBatchRunId: batchRun.id,
             recipientIdentifier:
               evaluation.response.recipientDisplayName ?? rowPlatformInput,
@@ -1154,11 +1180,13 @@ export class ResolutionService {
 
   async listResolutionLogs(
     partnerId: string,
+    environment: PartnerEnvironment,
     params: Omit<ListResolutionLogsDto, 'limit'> & { limit: number },
   ) {
     const logs = await this.prismaService.resolutionRequest.findMany({
       where: {
         requesterPartnerId: partnerId,
+        environment,
         queryType: params.queryType,
         outcome: params.outcome,
         riskLevel: params.riskLevel,
@@ -1271,11 +1299,16 @@ export class ResolutionService {
     });
   }
 
-  async getResolutionLog(partnerId: string, requestId: string) {
+  async getResolutionLog(
+    partnerId: string,
+    environment: PartnerEnvironment,
+    requestId: string,
+  ) {
     const log = await this.prismaService.resolutionRequest.findFirst({
       where: {
         id: requestId,
         requesterPartnerId: partnerId,
+        environment,
       },
       include: {
         resolvedRecipient: {
@@ -1600,9 +1633,11 @@ export class ResolutionService {
 
   private async lookupVerifiedDestination(
     lookupInput: NormalizedLookupInput,
+    environment: PartnerEnvironment,
   ): Promise<LookupResult> {
     const identifier = await this.recipientsService.findResolvableIdentifier(
       lookupInput.recipientIdentifierNormalized,
+      environment,
     );
 
     if (!identifier) {
@@ -1653,6 +1688,7 @@ export class ResolutionService {
 
     const destinations = await this.recipientsService.getActiveDestinations({
       recipientId: identifier.recipientId,
+      environment,
       assetNetworkId: assetNetwork.id,
       now: new Date(),
     });
@@ -1687,6 +1723,7 @@ export class ResolutionService {
     const latestAttestation = await this.prismaService.attestation.findFirst({
       where: {
         destinationId: destination.id,
+        environment,
         verificationStatus: VerificationStatus.VERIFIED,
       },
       orderBy: {
@@ -1720,6 +1757,7 @@ export class ResolutionService {
 
   private async lookupRecipientConfirmation(
     lookupInput: NormalizedConfirmInput,
+    environment: PartnerEnvironment,
   ): Promise<LookupResult> {
     const assetNetwork = await this.findAssetNetworkForLookup({
       chainNormalized: lookupInput.chainNormalized,
@@ -1778,6 +1816,7 @@ export class ResolutionService {
             },
           ],
           assetNetworkId: assetNetwork.id,
+          environment,
           status: DestinationStatus.ACTIVE,
           effectiveFrom: {
             lte: now,
@@ -1884,6 +1923,7 @@ export class ResolutionService {
     const latestAttestation = await this.prismaService.attestation.findFirst({
       where: {
         destinationId: destination.id,
+        environment,
         verificationStatus: VerificationStatus.VERIFIED,
       },
       orderBy: {
@@ -1934,6 +1974,7 @@ export class ResolutionService {
     chain: string,
     asset: string,
     address: string,
+    environment: PartnerEnvironment,
   ): Promise<{
     lookup: LookupResult;
     lookupInput: NormalizedLookupInput;
@@ -1949,7 +1990,10 @@ export class ResolutionService {
       lookupInput.chainNormalized,
       address,
     );
-    const lookup = await this.lookupVerifiedDestination(lookupInput);
+    const lookup = await this.lookupVerifiedDestination(
+      lookupInput,
+      environment,
+    );
     const flags = [...lookup.flags];
     let riskLevel = lookup.riskLevel;
     let recommendation = lookup.recommendation;
@@ -2012,6 +2056,7 @@ export class ResolutionService {
     chain: string,
     asset: string,
     address: string,
+    environment: PartnerEnvironment,
   ): Promise<{
     lookup: LookupResult;
     lookupInput: NormalizedConfirmInput;
@@ -2023,7 +2068,10 @@ export class ResolutionService {
       chain,
       asset,
     });
-    const lookup = await this.lookupRecipientConfirmation(lookupInput);
+    const lookup = await this.lookupRecipientConfirmation(
+      lookupInput,
+      environment,
+    );
 
     return {
       lookup,
@@ -2049,11 +2097,13 @@ export class ResolutionService {
 
   private async getStoredResolveResponse(params: {
     partnerId: string;
+    environment: PartnerEnvironment;
     idempotencyKey: string | null;
     requestFingerprint: string;
   }): Promise<ResolveResponse | null> {
     const storedRequest = await this.findStoredIdempotentRequest({
       partnerId: params.partnerId,
+      environment: params.environment,
       queryType: QueryType.RESOLVE,
       idempotencyKey: params.idempotencyKey,
       requestFingerprint: params.requestFingerprint,
@@ -2074,11 +2124,13 @@ export class ResolutionService {
 
   private async getStoredConfirmResponse(params: {
     partnerId: string;
+    environment: PartnerEnvironment;
     idempotencyKey: string | null;
     requestFingerprint: string;
   }): Promise<ConfirmResponse | null> {
     const storedRequest = await this.findStoredIdempotentRequest({
       partnerId: params.partnerId,
+      environment: params.environment,
       queryType: QueryType.CONFIRM_ADDRESS,
       idempotencyKey: params.idempotencyKey,
       requestFingerprint: params.requestFingerprint,
@@ -2099,11 +2151,13 @@ export class ResolutionService {
 
   private async getStoredVerifyResponse(params: {
     partnerId: string;
+    environment: PartnerEnvironment;
     idempotencyKey: string | null;
     requestFingerprint: string;
   }): Promise<VerifyResponse | null> {
     const storedRequest = await this.findStoredIdempotentRequest({
       partnerId: params.partnerId,
+      environment: params.environment,
       queryType: QueryType.VERIFY_ADDRESS,
       idempotencyKey: params.idempotencyKey,
       requestFingerprint: params.requestFingerprint,
@@ -2124,6 +2178,7 @@ export class ResolutionService {
 
   private async findStoredIdempotentRequest(params: {
     partnerId: string;
+    environment: PartnerEnvironment;
     queryType: QueryType;
     idempotencyKey: string | null;
     requestFingerprint: string;
@@ -2135,6 +2190,7 @@ export class ResolutionService {
     const storedRequest = await this.prismaService.resolutionRequest.findFirst({
       where: {
         requesterPartnerId: params.partnerId,
+        environment: params.environment,
         queryType: params.queryType,
         idempotencyKey: params.idempotencyKey,
       },
@@ -2210,6 +2266,7 @@ export class ResolutionService {
     const request = await this.recordResolutionRequest({
       queryType: params.queryType,
       requesterPartnerId: params.authenticatedPartner.partnerId,
+      environment: params.authenticatedPartner.environment,
       recipientIdentifier: params.recipientIdentifier,
       recipientIdentifierNormalized: params.recipientIdentifierNormalized,
       platformInput: params.platformInput,
@@ -2259,6 +2316,7 @@ export class ResolutionService {
   private async recordResolutionRequest(params: {
     queryType: QueryType;
     requesterPartnerId: string;
+    environment: PartnerEnvironment;
     resolutionBatchRunId?: string | null;
     recipientIdentifier: string;
     recipientIdentifierNormalized: string;
@@ -2277,6 +2335,7 @@ export class ResolutionService {
   }) {
     const requestData: Prisma.ResolutionRequestUncheckedCreateInput = {
       queryType: params.queryType,
+      environment: params.environment,
       requesterPartnerId: params.requesterPartnerId,
       resolutionBatchRunId: params.resolutionBatchRunId ?? null,
       recipientIdentifierInput: '',

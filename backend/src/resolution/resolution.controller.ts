@@ -43,6 +43,7 @@ export class ResolutionController {
   ) {
     const logs = await this.resolutionService.listResolutionLogs(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
       {
         asset: listResolutionLogsDto.asset?.trim(),
         chain: listResolutionLogsDto.chain?.trim(),
@@ -66,6 +67,7 @@ export class ResolutionController {
   ) {
     const log = await this.resolutionService.getResolutionLog(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
       requestId.trim(),
     );
 

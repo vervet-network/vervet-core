@@ -37,6 +37,7 @@ export class RecipientsController {
   ) {
     const recipients = await this.recipientsService.listPartnerRecipients(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
       {
         limit: listRecipientsDto.limit ?? 20,
         search: listRecipientsDto.search?.trim(),
@@ -58,6 +59,7 @@ export class RecipientsController {
   ) {
     const recipient = await this.recipientsService.createPartnerRecipient(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
       createRecipientDto,
     );
 
@@ -72,6 +74,7 @@ export class RecipientsController {
   ) {
     const recipient = await this.recipientsService.getPartnerRecipient(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
       recipientId.trim(),
     );
 
@@ -94,6 +97,7 @@ export class RecipientsController {
   ) {
     const recipient = await this.recipientsService.updatePartnerRecipient(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
       recipientId.trim(),
       updateRecipientDto,
     );
@@ -112,6 +116,7 @@ export class RecipientsController {
   ) {
     const recipient = await this.recipientsService.disablePartnerRecipient(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
       recipientId.trim(),
     );
 

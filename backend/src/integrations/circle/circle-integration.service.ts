@@ -194,6 +194,7 @@ export class CircleIntegrationService {
     if (options.recordEvent !== false) {
       await this.circleIntegrationEventsService.recordEvent({
         partnerId: context.authenticatedPartner.partnerId,
+        environment: context.authenticatedPartner.environment,
         product,
         eventType: 'PRE_SEND_VERIFICATION',
         sourceChain,

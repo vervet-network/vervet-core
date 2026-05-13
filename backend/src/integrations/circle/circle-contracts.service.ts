@@ -144,6 +144,7 @@ export class CircleContractsService {
 
     await this.circleIntegrationEventsService.recordEvent({
       partnerId: context.authenticatedPartner.partnerId,
+      environment: context.authenticatedPartner.environment,
       product: 'CONTRACTS',
       eventType: 'CONTRACT_EXECUTION',
       mode: 'PREPARE',

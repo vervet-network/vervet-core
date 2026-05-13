@@ -317,8 +317,9 @@ export class AttestationsService {
       const existingAttestation =
         await this.prismaService.attestation.findUnique({
           where: {
-            partnerId_sequenceNumber: {
+            partnerId_environment_sequenceNumber: {
               partnerId: authenticatedPartner.partnerId,
+              environment: authenticatedPartner.environment,
               sequenceNumber: BigInt(createAttestationDto.sequenceNumber),
             },
           },
@@ -357,6 +358,7 @@ export class AttestationsService {
           const recipient = await this.recipientsService.upsertRecipient(
             {
               partnerId: authenticatedPartner.partnerId,
+              environment: authenticatedPartner.environment,
               externalRecipientId:
                 resolvedCreateAttestationDto.recipientExternalId,
               displayName: resolvedCreateAttestationDto.recipientDisplayName,
@@ -366,6 +368,7 @@ export class AttestationsService {
           const identifier = await this.recipientsService.upsertIdentifier(
             {
               partnerId: authenticatedPartner.partnerId,
+              environment: authenticatedPartner.environment,
               recipientId: recipient.id,
               kind: resolvedCreateAttestationDto.identifierKind,
               value: resolvedCreateAttestationDto.recipientIdentifier,
@@ -378,6 +381,7 @@ export class AttestationsService {
             resolvedCreateAttestationDto,
             corridor.assetNetwork.id,
             recipient.id,
+            authenticatedPartner.environment,
             normalizedAttestationFields,
             timing,
           );
@@ -388,6 +392,7 @@ export class AttestationsService {
           const attestation = await transaction.attestation.create({
             data: {
               partnerId: authenticatedPartner.partnerId,
+              environment: authenticatedPartner.environment,
               signingKeyId: signingKey.id,
               attestationType: resolvedCreateAttestationDto.attestationType,
               recipientId: recipient.id,
@@ -446,6 +451,7 @@ export class AttestationsService {
               summary: `Ingested ${resolvedCreateAttestationDto.attestationType.toLowerCase()} attestation.`,
               metadata: {
                 attestationType: resolvedCreateAttestationDto.attestationType,
+                environment: authenticatedPartner.environment,
                 recipientIdentifierBlindIndex: this.buildIdentifierBlindIndex(
                   normalizedAttestationFields.recipientIdentifier,
                 ),
@@ -472,6 +478,7 @@ export class AttestationsService {
           await this.webhooksService.enqueuePartnerWebhookEvent(
             {
               partnerId: authenticatedPartner.partnerId,
+              environment: authenticatedPartner.environment,
               eventType: webhookEventType,
               payload: this.buildAttestationWebhookPayload(
                 webhookEventType,
@@ -729,6 +736,7 @@ export class AttestationsService {
     createAttestationDto: ResolvedCreateAttestationDto,
     assetNetworkId: string,
     recipientId: string,
+    environment: AuthenticatedPartner['environment'],
     normalizedFields: NormalizedAttestationFields,
     timing: AttestationTiming,
   ) {
@@ -738,6 +746,7 @@ export class AttestationsService {
     let destination = await transaction.recipientDestination.findFirst({
       where: {
         recipientId,
+        environment,
         assetNetworkId,
         memoValue: normalizedFields.memo,
         OR: [
@@ -776,6 +785,7 @@ export class AttestationsService {
     await transaction.recipientDestination.updateMany({
       where: {
         recipientId,
+        environment,
         assetNetworkId,
         status: DestinationStatus.ACTIVE,
         NOT: {
@@ -815,6 +825,7 @@ export class AttestationsService {
       : await transaction.recipientDestination.create({
           data: {
             recipientId,
+            environment,
             assetNetworkId,
             memoValue: normalizedFields.memo,
             ...destinationData,
@@ -947,6 +958,7 @@ export class AttestationsService {
 
   async listPartnerAttestations(
     partnerId: string,
+    environment: AuthenticatedPartner['environment'],
     params: {
       asset?: string;
       attestationType?: AttestationType;
@@ -960,6 +972,7 @@ export class AttestationsService {
     const attestations = await this.prismaService.attestation.findMany({
       where: {
         partnerId,
+        environment,
         ...(params.attestationType
           ? {
               attestationType: params.attestationType,
@@ -1069,11 +1082,16 @@ export class AttestationsService {
     }));
   }
 
-  async getPartnerAttestation(partnerId: string, attestationId: string) {
+  async getPartnerAttestation(
+    partnerId: string,
+    environment: AuthenticatedPartner['environment'],
+    attestationId: string,
+  ) {
     const attestation = await this.prismaService.attestation.findFirst({
       where: {
         id: attestationId,
         partnerId,
+        environment,
       },
       include: {
         recipient: true,
@@ -1228,6 +1246,7 @@ export class AttestationsService {
             normalizedFields?.assetCode ??
             createAttestationDto.assetCode.trim(),
           attestationType: createAttestationDto.attestationType,
+          environment: authenticatedPartner.environment,
           chain: normalizedFields?.chain ?? createAttestationDto.chain.trim(),
           error: this.stringifyError(error),
           keyId: createAttestationDto.keyId.trim(),

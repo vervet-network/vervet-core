@@ -2,6 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { PrismaPg } from '@prisma/adapter-pg';
 import {
+  PartnerEnvironment,
   PartnerOnboardingStage,
   PartnerPricingPlan,
   PartnerStatus,
@@ -255,7 +256,7 @@ describe('Partner pricing and plan usage API (e2e)', () => {
         batchVerificationEnabled: true,
         auditExportsEnabled: true,
         sandboxEnabled: true,
-        productionEnabled: false,
+        productionEnabled: true,
         onboardingStage: PartnerOnboardingStage.API_ACCESS_READY,
       },
     });
@@ -265,6 +266,7 @@ describe('Partner pricing and plan usage API (e2e)', () => {
     await prismaClient.partnerApiCredential.create({
       data: {
         partnerId: partner.id,
+        environment: PartnerEnvironment.PRODUCTION,
         label: 'Phase 48 Credential',
         keyPrefix: generatedCredential.keyPrefix,
         secretHash: generatedCredential.secretHash,
@@ -293,6 +295,7 @@ describe('Partner pricing and plan usage API (e2e)', () => {
   ) {
     return {
       queryType,
+      environment: PartnerEnvironment.PRODUCTION,
       requesterPartnerId: partnerId,
       recipientIdentifierInput: 'pricing-test',
       recipientIdentifierNormalized: 'pricing-test',

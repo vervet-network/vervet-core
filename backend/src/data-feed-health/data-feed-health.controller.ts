@@ -24,6 +24,7 @@ export class DataFeedHealthController {
     const dataFeedHealth =
       await this.dataFeedHealthService.getPartnerDataFeedHealth(
         authenticatedPartner.partnerId,
+        authenticatedPartner.environment,
       );
 
     return apiResponse(dataFeedHealth);
@@ -38,6 +39,7 @@ export class DataFeedHealthController {
     const demandSignals =
       await this.dataFeedHealthService.getPartnerCoverageDemandSignals(
         authenticatedPartner.partnerId,
+        authenticatedPartner.environment,
         {
           limit: listCoverageDemandSignalsDto.limit ?? 20,
           windowDays: listCoverageDemandSignalsDto.windowDays ?? 30,

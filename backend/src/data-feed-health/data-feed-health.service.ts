@@ -5,7 +5,9 @@ import {
   DeliveryStatus,
   DestinationStatus,
   IdentifierStatus,
+  PartnerEnvironment,
   PartnerFeedHealthStatus,
+  PartnerStatus,
   Prisma,
   QueryType,
   ResolutionOutcome,
@@ -91,7 +93,10 @@ export class DataFeedHealthService {
     private readonly configService: ConfigService<EnvironmentVariables, true>,
   ) {}
 
-  async getPartnerDataFeedHealth(partnerId: string) {
+  async getPartnerDataFeedHealth(
+    partnerId: string,
+    environment: PartnerEnvironment,
+  ) {
     const now = new Date();
     const recentWindowStart = new Date(
       now.getTime() - recentOperationalWindowDays * 24 * 60 * 60 * 1000,
@@ -104,16 +109,20 @@ export class DataFeedHealthService {
     );
 
     const activeDestinationWhere: Prisma.RecipientDestinationWhereInput = {
+      environment,
       recipient: {
         partnerId,
+        environment,
       },
       status: DestinationStatus.ACTIVE,
       OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
     };
 
     const staleDestinationWhere: Prisma.RecipientDestinationWhereInput = {
+      environment,
       recipient: {
         partnerId,
+        environment,
       },
       status: DestinationStatus.ACTIVE,
       OR: [
@@ -130,6 +139,7 @@ export class DataFeedHealthService {
 
     const activeVerifiedAttestationWhere: Prisma.AttestationWhereInput = {
       partnerId,
+      environment,
       verificationStatus: VerificationStatus.VERIFIED,
       revokedAt: null,
       OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
@@ -137,6 +147,7 @@ export class DataFeedHealthService {
 
     const staleAttestationWhere: Prisma.AttestationWhereInput = {
       partnerId,
+      environment,
       OR: [
         {
           verificationStatus: VerificationStatus.EXPIRED,
@@ -213,6 +224,7 @@ export class DataFeedHealthService {
       this.prismaService.webhookEndpoint.count({
         where: {
           partnerId,
+          environment,
           status: {
             in: [WebhookStatus.ACTIVE, WebhookStatus.PAUSED],
           },
@@ -221,6 +233,7 @@ export class DataFeedHealthService {
       this.prismaService.attestation.findFirst({
         where: {
           partnerId,
+          environment,
         },
         orderBy: {
           ingestedAt: 'desc',
@@ -232,6 +245,7 @@ export class DataFeedHealthService {
       this.prismaService.attestation.findFirst({
         where: {
           partnerId,
+          environment,
           revokedAt: {
             not: null,
           },
@@ -314,8 +328,10 @@ export class DataFeedHealthService {
       }),
       this.prismaService.webhookDelivery.count({
         where: {
+          environment,
           endpoint: {
             partnerId,
+            environment,
           },
           createdAt: {
             gte: recentWindowStart,
@@ -324,8 +340,10 @@ export class DataFeedHealthService {
       }),
       this.prismaService.webhookDelivery.count({
         where: {
+          environment,
           endpoint: {
             partnerId,
+            environment,
           },
           createdAt: {
             gte: recentWindowStart,
@@ -337,8 +355,10 @@ export class DataFeedHealthService {
       }),
       this.prismaService.webhookDelivery.count({
         where: {
+          environment,
           endpoint: {
             partnerId,
+            environment,
           },
           status: {
             in: [DeliveryStatus.PENDING, DeliveryStatus.PROCESSING],
@@ -348,6 +368,7 @@ export class DataFeedHealthService {
       this.prismaService.attestation.findMany({
         where: {
           partnerId,
+          environment,
         },
         orderBy: {
           ingestedAt: 'desc',
@@ -385,8 +406,10 @@ export class DataFeedHealthService {
       }),
       this.prismaService.webhookDelivery.findMany({
         where: {
+          environment,
           endpoint: {
             partnerId,
+            environment,
           },
           createdAt: {
             gte: recentWindowStart,
@@ -519,6 +542,7 @@ export class DataFeedHealthService {
         by: ['assetNetworkId'],
         where: {
           partnerId,
+          environment,
           assetNetworkId: {
             not: null,
           },
@@ -534,6 +558,7 @@ export class DataFeedHealthService {
         by: ['assetNetworkId'],
         where: {
           partnerId,
+          environment,
           assetNetworkId: {
             not: null,
           },
@@ -546,6 +571,7 @@ export class DataFeedHealthService {
         by: ['assetNetworkId'],
         where: {
           partnerId,
+          environment,
           assetNetworkId: {
             not: null,
           },
@@ -851,6 +877,7 @@ export class DataFeedHealthService {
 
   async getPartnerCoverageDemandSignals(
     partnerId: string,
+    environment: PartnerEnvironment,
     params: CoverageDemandSignalParams,
   ) {
     const now = new Date();
@@ -869,6 +896,10 @@ export class DataFeedHealthService {
     ] = await Promise.all([
       this.prismaService.resolutionRequest.findMany({
         where: {
+          environment,
+          requesterPartner: {
+            status: PartnerStatus.ACTIVE,
+          },
           requestedAt: {
             gte: windowStart,
           },
@@ -939,8 +970,10 @@ export class DataFeedHealthService {
       }),
       this.prismaService.recipientDestination.findMany({
         where: {
+          environment,
           recipient: {
             partnerId,
+            environment,
           },
           status: DestinationStatus.ACTIVE,
           OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
@@ -967,6 +1000,7 @@ export class DataFeedHealthService {
       this.prismaService.attestation.findMany({
         where: {
           partnerId,
+          environment,
           verificationStatus: VerificationStatus.VERIFIED,
           revokedAt: null,
           assetNetworkId: {
@@ -995,6 +1029,7 @@ export class DataFeedHealthService {
       this.prismaService.recipientIdentifier.findMany({
         where: {
           partnerId,
+          environment,
           status: {
             in: [IdentifierStatus.ACTIVE],
           },

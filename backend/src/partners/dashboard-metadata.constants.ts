@@ -18,7 +18,7 @@ export const onboardingActionCatalog = {
   configure_webhook: {
     label: 'Configure a webhook',
     description:
-      'Create at least one webhook subscription for delivery updates and trust lifecycle events.',
+      'Create at least one webhook subscription for trust lifecycle events and monitor delivery health in Vervet.',
     href: '/webhooks',
     ctaLabel: 'Open Webhooks',
     blockedBy: 'webhooks_capability_disabled',

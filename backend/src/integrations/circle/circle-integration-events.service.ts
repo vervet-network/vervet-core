@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Prisma, RiskLevel } from '@prisma/client';
+import { PartnerEnvironment, Prisma, RiskLevel } from '@prisma/client';
 import type { EnvironmentVariables } from '../../config/environment';
 import { PrismaService } from '../../prisma/prisma.service';
 import { sealString } from '../../common/security/sealed-data.util';
@@ -24,6 +24,7 @@ export type CircleIntegrationEventType =
 
 export interface RecordCircleIntegrationEventInput {
   partnerId: string;
+  environment: PartnerEnvironment;
   product: CircleIntegrationEventProduct;
   eventType: CircleIntegrationEventType;
   mode?: string | null;
@@ -52,6 +53,7 @@ export class CircleIntegrationEventsService {
     await this.prismaService.circleIntegrationEvent.create({
       data: {
         partnerId: input.partnerId,
+        environment: input.environment,
         product: input.product,
         eventType: input.eventType,
         mode: input.mode ?? null,

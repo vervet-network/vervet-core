@@ -175,6 +175,27 @@ describe('Partner access operations (e2e)', () => {
       .expect(403);
   });
 
+  it('does not make webhooks a blocker for API-only partners', async () => {
+    const partner = await createPartnerContext(['partners:read']);
+
+    const profileResponse = await request(app.getHttpServer())
+      .get('/v1/partners/me')
+      .set('Authorization', `Bearer ${partner.credentialSecret}`)
+      .expect(200);
+    const profile = readApiObject<PartnerProfileResponse>(
+      profileResponse.body as unknown,
+    );
+
+    expect(profile.activeCredentialCount).toBe(1);
+    expect(profile.capabilities.profileLabel).toBe('API_CONSUMER');
+    expect(profile.onboarding.nextRecommendedAction).toBe(
+      'run_sandbox_request',
+    );
+    expect(profile.onboarding.nextRecommendedAction).not.toBe(
+      'configure_webhook',
+    );
+  });
+
   it('supports partner-scoped profile, credential lifecycle, and signing-key lifecycle', async () => {
     const partner = await createPartnerContext(
       ['partners:read', 'partners:write'],
@@ -395,6 +416,78 @@ describe('Partner access operations (e2e)', () => {
       .get('/v1/partners/me')
       .set('Authorization', `Bearer ${login.accessToken}`)
       .expect(401);
+  });
+
+  it('prioritizes signing keys and API credentials for attestation partners', async () => {
+    const partnerSlug = `phase14-attestation-${createUniqueSuffix()}`;
+    const email = `${partnerSlug}@example.com`;
+    const password = `phase14-password-${createUniqueSuffix()}`;
+    const partner = await prismaClient.partner.create({
+      data: {
+        slug: partnerSlug,
+        displayName: `Phase 14 Attestation ${partnerSlug}`,
+        partnerType: PartnerType.PAYMENT_PROCESSOR,
+        apiConsumerEnabled: false,
+        fullAttestationPartnerEnabled: true,
+        onboardingStage: PartnerOnboardingStage.ACCOUNT_CREATED,
+      },
+    });
+
+    await prismaClient.partnerUser.create({
+      data: {
+        partnerId: partner.id,
+        email,
+        fullName: 'Phase 14 Attestation Owner',
+        passwordHash: hashSecret(password),
+        scopes: ['partners:read', 'partners:write'],
+      },
+    });
+
+    const loginResponse = await request(app.getHttpServer())
+      .post('/v1/dashboard-auth/login')
+      .send({
+        email,
+        password,
+      })
+      .expect(201);
+    const login = readApiObject<DashboardLoginResponse>(
+      loginResponse.body as unknown,
+    );
+
+    const initialProfileResponse = await request(app.getHttpServer())
+      .get('/v1/partners/me')
+      .set('Authorization', `Bearer ${login.accessToken}`)
+      .expect(200);
+    const initialProfile = readApiObject<PartnerProfileResponse>(
+      initialProfileResponse.body as unknown,
+    );
+
+    expect(initialProfile.activeCredentialCount).toBe(0);
+    expect(initialProfile.activeSigningKeyCount).toBe(0);
+    expect(initialProfile.onboarding.nextRecommendedAction).toBe(
+      'register_signing_key',
+    );
+    expect(initialProfile.onboarding.blockedTasks).not.toContain(
+      'api_consumer_capability_disabled',
+    );
+
+    await createInitialSigningKey(partner.id);
+
+    const signedProfileResponse = await request(app.getHttpServer())
+      .get('/v1/partners/me')
+      .set('Authorization', `Bearer ${login.accessToken}`)
+      .expect(200);
+    const signedProfile = readApiObject<PartnerProfileResponse>(
+      signedProfileResponse.body as unknown,
+    );
+
+    expect(signedProfile.activeSigningKeyCount).toBe(1);
+    expect(signedProfile.onboarding.nextRecommendedAction).toBe(
+      'create_api_key',
+    );
+    expect(signedProfile.onboarding.completedTasks).toContain(
+      'register_signing_key',
+    );
   });
 
   async function createPartnerContext(

@@ -1,4 +1,5 @@
 import type {
+  PartnerEnvironment,
   PartnerFeedHealthStatus,
   PartnerOnboardingStage,
   PartnerPricingPlan,
@@ -36,6 +37,7 @@ export interface AuthenticatedPartner {
   partnerId: string;
   partnerSlug: string;
   partnerStatus: PartnerStatus;
+  environment: PartnerEnvironment;
   partnerPricingPlan: PartnerPricingPlan;
   partnerCapabilities: AuthenticatedPartnerCapabilities;
   partnerPlanEntitlements: AuthenticatedPartnerPlanEntitlements;

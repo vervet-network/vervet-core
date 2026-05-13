@@ -36,6 +36,7 @@ export class WebhooksController {
   ) {
     const endpoints = await this.webhooksService.listWebhookEndpoints(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
     );
 
     return apiResponse(endpoints);
@@ -49,6 +50,7 @@ export class WebhooksController {
   ) {
     const deliveries = await this.webhooksService.listWebhookDeliveries(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
       {
         endpointId: listWebhookDeliveriesDto.endpointId?.trim(),
         eventType: listWebhookDeliveriesDto.eventType,
@@ -68,6 +70,7 @@ export class WebhooksController {
   ) {
     const delivery = await this.webhooksService.getWebhookDeliveryDetail(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
       deliveryId.trim(),
     );
 
@@ -88,6 +91,7 @@ export class WebhooksController {
   ) {
     const endpoint = await this.webhooksService.getWebhookEndpointDetail(
       authenticatedPartner.partnerId,
+      authenticatedPartner.environment,
       endpointId.trim(),
     );
 

@@ -132,6 +132,7 @@ export class CircleWalletsService {
 
     await this.circleIntegrationEventsService.recordEvent({
       partnerId: context.authenticatedPartner.partnerId,
+      environment: context.authenticatedPartner.environment,
       product: 'WALLETS',
       eventType: 'WALLETS_TRANSFER',
       mode: 'PREPARE',

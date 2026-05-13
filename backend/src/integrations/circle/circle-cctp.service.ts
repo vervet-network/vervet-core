@@ -187,6 +187,7 @@ export class CircleCctpService {
 
     await this.circleIntegrationEventsService.recordEvent({
       partnerId: context.authenticatedPartner.partnerId,
+      environment: context.authenticatedPartner.environment,
       product: 'CCTP',
       eventType: 'CCTP_TRANSFER',
       mode: finality,

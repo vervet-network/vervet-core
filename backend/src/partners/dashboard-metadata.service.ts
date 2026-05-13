@@ -254,8 +254,8 @@ export class DashboardMetadataService {
   private buildOnboardingTaskDefinitions() {
     return (
       [
-        'create_api_key',
         'register_signing_key',
+        'create_api_key',
         'configure_webhook',
         'run_sandbox_request',
         'map_recipient_data',
@@ -306,13 +306,13 @@ export class DashboardMetadataService {
   private describePartnerJourneySummary(profile: PartnerProfileSummary) {
     switch (profile.capabilities.profileLabel) {
       case 'API_CONSUMER':
-        return 'Prioritize API keys, resolution flows, webhooks, and sandbox validation before requesting production access.';
+        return 'Prioritize API keys, sandbox validation, resolution logs, and production access before using live verification traffic.';
       case 'DATA_PARTNER':
         return 'Prioritize signing keys, recipient and destination mapping, attestation ingestion, and data feed health before go-live.';
       case 'CONSUMER_AND_DATA_PARTNER':
-        return 'You need both sender-side API readiness and data-partner trust freshness before moving into production.';
+        return 'Complete both API verification readiness and signed trust-data freshness before moving into production.';
       case 'FULL_ATTESTATION_PARTNER':
-        return 'Your org is expected to operate both integration and attestation trust workflows, with production feed health held to the highest bar.';
+        return 'Your org is expected to maintain signed attestation data, lifecycle updates, webhook delivery health, and production feed readiness.';
       default:
         return 'Complete onboarding and capability enablement before expanding into additional platform modules.';
     }
@@ -324,20 +324,11 @@ export class DashboardMetadataService {
       description: string;
       href: string;
     }> = [];
-
-    if (profile.capabilities.apiConsumerEnabled) {
-      steps.push({
-        title: onboardingActionCatalog.create_api_key.label,
-        description:
-          'Issue the first credential your systems will use to call Vervet APIs.',
-        href: '/access/api-keys',
-      });
-    }
-
-    if (
+    const dataContributorEnabled =
       profile.capabilities.dataPartnerEnabled ||
-      profile.capabilities.fullAttestationPartnerEnabled
-    ) {
+      profile.capabilities.fullAttestationPartnerEnabled;
+
+    if (dataContributorEnabled) {
       steps.push({
         title: onboardingActionCatalog.register_signing_key.label,
         description:
@@ -346,11 +337,21 @@ export class DashboardMetadataService {
       });
     }
 
-    if (profile.capabilities.webhooksEnabled) {
+    if (profile.capabilities.apiConsumerEnabled || dataContributorEnabled) {
+      steps.push({
+        title: onboardingActionCatalog.create_api_key.label,
+        description: dataContributorEnabled
+          ? 'Issue the first credential your backend will use to submit signed trust updates.'
+          : 'Issue the first credential your systems will use to call Vervet APIs.',
+        href: '/access/api-keys',
+      });
+    }
+
+    if (dataContributorEnabled && profile.capabilities.webhooksEnabled) {
       steps.push({
         title: onboardingActionCatalog.configure_webhook.label,
         description:
-          'Subscribe to delivery and trust lifecycle events so operational failures surface immediately.',
+          'Subscribe to destination, recipient, and signing-key events so trust-data changes are visible to your operations team.',
         href: '/webhooks',
       });
     }
@@ -364,10 +365,7 @@ export class DashboardMetadataService {
       });
     }
 
-    if (
-      profile.capabilities.dataPartnerEnabled ||
-      profile.capabilities.fullAttestationPartnerEnabled
-    ) {
+    if (dataContributorEnabled) {
       steps.push({
         title: onboardingActionCatalog.map_recipient_data.label,
         description:
@@ -431,7 +429,7 @@ export class DashboardMetadataService {
       steps.push({
         title: 'Review data feed health',
         description:
-          'Check stale destinations, expiring attestations, and webhook failures before expanding customer-facing traffic.',
+          'Check stale destinations, expiring attestations, and webhook delivery failures before expanding customer-facing traffic.',
         href: '/data-feed-health',
       });
     }
@@ -449,7 +447,7 @@ export class DashboardMetadataService {
       steps.push({
         title: 'Finalize production readiness',
         description:
-          'Confirm key setup, webhook health, and partner-state readiness, then follow the setup path to request production approval.',
+          'Confirm signing keys, API credentials, webhook delivery health, and partner-state readiness before requesting production approval.',
         href: '/setup',
       });
     }

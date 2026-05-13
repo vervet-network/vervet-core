@@ -267,6 +267,7 @@ export class CircleGatewayService {
 
     await this.circleIntegrationEventsService.recordEvent({
       partnerId: context.authenticatedPartner.partnerId,
+      environment: context.authenticatedPartner.environment,
       product: 'GATEWAY',
       eventType: 'GATEWAY_TRANSFER',
       mode: enableForwarder ? 'FORWARDER' : 'MANUAL_MINT',

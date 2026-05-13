@@ -5,7 +5,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DestinationStatus, Prisma, VerificationStatus } from '@prisma/client';
+import {
+  DestinationStatus,
+  PartnerEnvironment,
+  Prisma,
+  VerificationStatus,
+} from '@prisma/client';
 import { NormalizationService } from '../common/normalization/normalization.service';
 import { buildBlindIndex } from '../common/security/blind-index.util';
 import {
@@ -28,13 +33,16 @@ export class DestinationsService {
 
   async listPartnerDestinations(
     partnerId: string,
+    environment: PartnerEnvironment,
     params: ListDestinationsDto,
   ) {
     const destinations = await this.prismaService.recipientDestination.findMany(
       {
         where: {
+          environment,
           recipient: {
             partnerId,
+            environment,
           },
           recipientId: params.recipientId?.trim(),
           status: params.status,
@@ -125,13 +133,19 @@ export class DestinationsService {
     );
   }
 
-  async getPartnerDestination(partnerId: string, destinationId: string) {
+  async getPartnerDestination(
+    partnerId: string,
+    environment: PartnerEnvironment,
+    destinationId: string,
+  ) {
     const destination = await this.prismaService.recipientDestination.findFirst(
       {
         where: {
           id: destinationId,
+          environment,
           recipient: {
             partnerId,
+            environment,
           },
         },
         include: {
@@ -161,6 +175,7 @@ export class DestinationsService {
       this.prismaService.attestation.findMany({
         where: {
           destinationId,
+          environment,
         },
         orderBy: {
           issuedAt: 'desc',
@@ -178,6 +193,7 @@ export class DestinationsService {
       this.prismaService.resolutionRequest.findMany({
         where: {
           requesterPartnerId: partnerId,
+          environment,
           resolvedDestinationId: destinationId,
         },
         orderBy: {
@@ -220,6 +236,7 @@ export class DestinationsService {
 
   async createPartnerDestination(
     partnerId: string,
+    environment: PartnerEnvironment,
     createDestinationDto: CreateDestinationDto,
   ) {
     const assetNetwork = await this.findAssetNetwork(
@@ -230,6 +247,7 @@ export class DestinationsService {
       where: {
         id: createDestinationDto.recipientId.trim(),
         partnerId,
+        environment,
       },
     });
 
@@ -259,6 +277,7 @@ export class DestinationsService {
       await this.prismaService.recipientDestination.findFirst({
         where: {
           recipientId: recipient.id,
+          environment,
           assetNetworkId: assetNetwork.id,
           memoValue,
           OR: [
@@ -284,6 +303,7 @@ export class DestinationsService {
           await transaction.recipientDestination.updateMany({
             where: {
               recipientId: recipient.id,
+              environment,
               assetNetworkId: assetNetwork.id,
               isDefault: true,
             },
@@ -296,6 +316,7 @@ export class DestinationsService {
         return transaction.recipientDestination.create({
           data: {
             recipientId: recipient.id,
+            environment,
             assetNetworkId: assetNetwork.id,
             addressRaw: null,
             addressRawCiphertext: this.sealOptionalString(
@@ -318,6 +339,7 @@ export class DestinationsService {
 
     const destination = await this.getPartnerDestination(
       partnerId,
+      environment,
       createdDestination.id,
     );
 
@@ -328,13 +350,19 @@ export class DestinationsService {
     return destination;
   }
 
-  async revokePartnerDestination(partnerId: string, destinationId: string) {
+  async revokePartnerDestination(
+    partnerId: string,
+    environment: PartnerEnvironment,
+    destinationId: string,
+  ) {
     const destination = await this.prismaService.recipientDestination.findFirst(
       {
         where: {
           id: destinationId,
+          environment,
           recipient: {
             partnerId,
+            environment,
           },
         },
       },
@@ -362,6 +390,7 @@ export class DestinationsService {
 
     const revokedDestination = await this.getPartnerDestination(
       partnerId,
+      environment,
       destination.id,
     );
 
@@ -374,6 +403,7 @@ export class DestinationsService {
 
   async replacePartnerDestination(
     partnerId: string,
+    environment: PartnerEnvironment,
     destinationId: string,
     replaceDestinationDto: ReplaceDestinationDto,
   ) {
@@ -381,8 +411,10 @@ export class DestinationsService {
       await this.prismaService.recipientDestination.findFirst({
         where: {
           id: destinationId,
+          environment,
           recipient: {
             partnerId,
+            environment,
           },
         },
         include: {
@@ -399,21 +431,25 @@ export class DestinationsService {
       throw new NotFoundException('Destination was not found for the partner.');
     }
 
-    const createdDestination = await this.createPartnerDestination(partnerId, {
-      recipientId: existingDestination.recipientId,
-      chain:
-        replaceDestinationDto.chain ??
-        existingDestination.assetNetwork.chain.slug,
-      asset:
-        replaceDestinationDto.asset ??
-        existingDestination.assetNetwork.asset.symbol,
-      address: replaceDestinationDto.address,
-      memoValue: replaceDestinationDto.memoValue,
-      isDefault:
-        replaceDestinationDto.isDefault ?? existingDestination.isDefault,
-      effectiveFrom: replaceDestinationDto.effectiveFrom,
-      expiresAt: replaceDestinationDto.expiresAt,
-    });
+    const createdDestination = await this.createPartnerDestination(
+      partnerId,
+      environment,
+      {
+        recipientId: existingDestination.recipientId,
+        chain:
+          replaceDestinationDto.chain ??
+          existingDestination.assetNetwork.chain.slug,
+        asset:
+          replaceDestinationDto.asset ??
+          existingDestination.assetNetwork.asset.symbol,
+        address: replaceDestinationDto.address,
+        memoValue: replaceDestinationDto.memoValue,
+        isDefault:
+          replaceDestinationDto.isDefault ?? existingDestination.isDefault,
+        effectiveFrom: replaceDestinationDto.effectiveFrom,
+        expiresAt: replaceDestinationDto.expiresAt,
+      },
+    );
 
     await this.prismaService.recipientDestination.update({
       where: {
