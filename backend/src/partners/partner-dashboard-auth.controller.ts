@@ -5,6 +5,7 @@ import type { AuthenticatedPartner } from '../auth/authenticated-partner.interfa
 import { apiResponse } from '../common/http/api-response';
 import { AcceptPartnerUserInviteDto } from './dto/accept-partner-user-invite.dto';
 import { DashboardLoginDto } from './dto/dashboard-login.dto';
+import { SelectDashboardEnvironmentDto } from './dto/select-dashboard-environment.dto';
 import { PartnersService } from './partners.service';
 
 @Controller('dashboard-auth')
@@ -39,6 +40,20 @@ export class PartnerDashboardAuthController {
   ) {
     const result =
       await this.partnersService.logoutDashboardSession(authenticatedPartner);
+
+    return apiResponse(result);
+  }
+
+  @Post('environment')
+  @UseGuards(PartnerApiKeyAuthGuard)
+  async selectEnvironment(
+    @AuthenticatedPartnerContext() authenticatedPartner: AuthenticatedPartner,
+    @Body() selectDashboardEnvironmentDto: SelectDashboardEnvironmentDto,
+  ) {
+    const result = await this.partnersService.selectDashboardSessionEnvironment(
+      authenticatedPartner,
+      selectDashboardEnvironmentDto.environment,
+    );
 
     return apiResponse(result);
   }

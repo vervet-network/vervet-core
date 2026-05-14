@@ -17,6 +17,7 @@ import { apiResponse } from '../common/http/api-response';
 import { CreatePartnerUserInviteDto } from './dto/create-partner-user-invite.dto';
 import { CreateSelfServiceApiCredentialDto } from './dto/create-self-service-api-credential.dto';
 import { DashboardMetadataService } from './dashboard-metadata.service';
+import { PromoteSandboxDto } from './dto/promote-sandbox.dto';
 import { RequestProductionApprovalDto } from './dto/request-production-approval.dto';
 import { RegisterSelfServiceSigningKeyDto } from './dto/register-self-service-signing-key.dto';
 import { UpdatePartnerSecuritySettingsDto } from './dto/update-partner-security-settings.dto';
@@ -390,6 +391,39 @@ export class PartnerAccountController {
       );
 
     return apiResponse(corridors);
+  }
+
+  @Post('promote-sandbox/preview')
+  @RequireCredentialScopes('partners:read')
+  @RequirePartnerAccessPolicy({
+    actorTypes: ['PARTNER_USER'],
+    partnerUserRoles: [PartnerUserRole.OWNER, PartnerUserRole.ADMIN],
+  })
+  async previewSandboxPromotion(
+    @AuthenticatedPartnerContext() authenticatedPartner: AuthenticatedPartner,
+  ) {
+    const plan =
+      await this.partnersService.previewSandboxPromotion(authenticatedPartner);
+
+    return apiResponse(plan);
+  }
+
+  @Post('promote-sandbox')
+  @RequireCredentialScopes('partners:write')
+  @RequirePartnerAccessPolicy({
+    actorTypes: ['PARTNER_USER'],
+    partnerUserRoles: [PartnerUserRole.OWNER, PartnerUserRole.ADMIN],
+  })
+  async promoteSandbox(
+    @AuthenticatedPartnerContext() authenticatedPartner: AuthenticatedPartner,
+    @Body() promoteSandboxDto: PromoteSandboxDto,
+  ) {
+    const result = await this.partnersService.promoteSandboxToProduction(
+      authenticatedPartner,
+      promoteSandboxDto,
+    );
+
+    return apiResponse(result);
   }
 
   @Post('production-approval-requests')

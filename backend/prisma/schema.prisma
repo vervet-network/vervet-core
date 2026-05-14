@@ -355,15 +355,16 @@ model PartnerUserInvite {
 }
 
 model DashboardSession {
-  id            String      @id @default(cuid())
+  id            String             @id @default(cuid())
   partnerUserId String
-  keyPrefix     String      @unique
+  environment   PartnerEnvironment @default(SANDBOX)
+  keyPrefix     String             @unique
   secretHash    String
   expiresAt     DateTime
   revokedAt     DateTime?
   lastUsedAt    DateTime?
-  createdAt     DateTime    @default(now())
-  partnerUser   PartnerUser @relation(fields: [partnerUserId], references: [id], onDelete: Cascade)
+  createdAt     DateTime           @default(now())
+  partnerUser   PartnerUser        @relation(fields: [partnerUserId], references: [id], onDelete: Cascade)
 
   @@index([partnerUserId, revokedAt])
   @@index([expiresAt])

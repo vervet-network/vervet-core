@@ -9,6 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import {
   AuditActorType,
+  DestinationStatus,
   PartnerEnvironment,
   PartnerFeedHealthStatus,
   Partner,
@@ -38,6 +39,7 @@ import {
   type PaymentPolicyProfile,
 } from '../payment-intents/payment-intent-policy.types';
 import { PrismaService } from '../prisma/prisma.service';
+import { deriveWebhookSigningSecret } from '../webhooks/webhook-signing.util';
 import {
   defaultCredentialScopes,
   extractApiCredentialPrefix,
@@ -58,6 +60,7 @@ import { CreatePartnerDto } from './dto/create-partner.dto';
 import { CreateSelfServiceApiCredentialDto } from './dto/create-self-service-api-credential.dto';
 import { DashboardLoginDto } from './dto/dashboard-login.dto';
 import { ListAdminProductionApprovalRequestsDto } from './dto/list-admin-production-approval-requests.dto';
+import { PromoteSandboxDto } from './dto/promote-sandbox.dto';
 import { RequestProductionApprovalDto } from './dto/request-production-approval.dto';
 import { RegisterSelfServiceSigningKeyDto } from './dto/register-self-service-signing-key.dto';
 import { RegisterSigningKeyDto } from './dto/register-signing-key.dto';
@@ -107,6 +110,64 @@ const partnerSigningKeySelect = {
   revokedAt: true,
   createdAt: true,
 } satisfies Prisma.PartnerSigningKeySelect;
+
+export type SandboxPromotionAction =
+  | 'CREATE'
+  | 'ALREADY_PRESENT'
+  | 'CONFLICT'
+  | 'BLOCKED';
+export type SandboxPromotionStatus = 'READY' | 'BLOCKED' | 'APPLIED';
+
+export interface SandboxPromotionItem {
+  action: SandboxPromotionAction;
+  reason?: string;
+  sourceId: string;
+  targetId?: string;
+}
+
+export interface SandboxPromotionPlan {
+  applied: boolean;
+  conflicts: SandboxPromotionItem[];
+  blockers: SandboxPromotionItem[];
+  createdWebhookSecrets: Array<{
+    endpointId: string;
+    label: string;
+    signingSecret: string;
+  }>;
+  destinations: Array<
+    SandboxPromotionItem & {
+      address: string | null;
+      assetNetworkId: string;
+      recipientExternalId: string;
+    }
+  >;
+  identifiers: Array<
+    SandboxPromotionItem & {
+      kind: string;
+      recipientExternalId: string;
+    }
+  >;
+  recipients: Array<
+    SandboxPromotionItem & {
+      externalRecipientId: string;
+    }
+  >;
+  status: SandboxPromotionStatus;
+  summary: {
+    recipientsToCreate: number;
+    identifiersToCreate: number;
+    destinationsToCreate: number;
+    webhooksToCreate: number;
+    conflicts: number;
+    blockers: number;
+  };
+  webhooks: Array<
+    SandboxPromotionItem & {
+      label: string;
+      url: string;
+    }
+  >;
+}
 
 const partnerUserSelect = {
   id: true,
@@ -1172,6 +1233,240 @@ export class PartnersService {
     return this.listAdminAvailableProductionCorridors();
   }
 
+  async previewSandboxPromotion(
+    authenticatedPartner: AuthenticatedPartner,
+  ): Promise<SandboxPromotionPlan> {
+    return this.buildSandboxPromotionPlan(authenticatedPartner, false);
+  }
+
+  async promoteSandboxToProduction(
+    authenticatedPartner: AuthenticatedPartner,
+    promoteSandboxDto: PromoteSandboxDto,
+  ): Promise<SandboxPromotionPlan> {
+    if (promoteSandboxDto.confirmProductionWrite !== true) {
+      throw new BadRequestException(
+        'Production promotion requires explicit confirmation.',
+      );
+    }
+
+    const plan = await this.buildSandboxPromotionPlan(
+      authenticatedPartner,
+      false,
+    );
+
+    if (plan.status === 'BLOCKED') {
+      return plan;
+    }
+
+    const masterSecret = this.configService.get(
+      'WEBHOOK_SIGNING_MASTER_SECRET',
+      {
+        infer: true,
+      },
+    );
+    const createdWebhookSecrets: SandboxPromotionPlan['createdWebhookSecrets'] =
+      [];
+
+    await this.prismaService.$transaction(async (transaction) => {
+      const createdRecipientIds = new Map<string, string>();
+      const targetRecipientIds = new Map<string, string>();
+
+      for (const recipient of plan.recipients) {
+        if (recipient.targetId) {
+          targetRecipientIds.set(recipient.sourceId, recipient.targetId);
+        }
+      }
+
+      const sourceRecipients = await transaction.recipient.findMany({
+        where: {
+          id: {
+            in: plan.recipients
+              .filter((recipient) => recipient.action === 'CREATE')
+              .map((recipient) => recipient.sourceId),
+          },
+          partnerId: authenticatedPartner.partnerId,
+          environment: PartnerEnvironment.SANDBOX,
+        },
+      });
+
+      for (const sourceRecipient of sourceRecipients) {
+        const createdRecipient = await transaction.recipient.create({
+          data: {
+            partnerId: sourceRecipient.partnerId,
+            environment: PartnerEnvironment.PRODUCTION,
+            externalRecipientId: sourceRecipient.externalRecipientId,
+            displayName: sourceRecipient.displayName,
+            displayNameCiphertext: sourceRecipient.displayNameCiphertext,
+            status: RecipientStatus.ACTIVE,
+            profile:
+              sourceRecipient.profile === null
+                ? undefined
+                : (sourceRecipient.profile as Prisma.InputJsonValue),
+          },
+        });
+
+        createdRecipientIds.set(sourceRecipient.id, createdRecipient.id);
+        targetRecipientIds.set(sourceRecipient.id, createdRecipient.id);
+      }
+
+      const sourceIdentifiers = await transaction.recipientIdentifier.findMany({
+        where: {
+          id: {
+            in: plan.identifiers
+              .filter((identifier) => identifier.action === 'CREATE')
+              .map((identifier) => identifier.sourceId),
+          },
+          partnerId: authenticatedPartner.partnerId,
+          environment: PartnerEnvironment.SANDBOX,
+        },
+      });
+
+      for (const sourceIdentifier of sourceIdentifiers) {
+        const targetRecipientId = targetRecipientIds.get(
+          sourceIdentifier.recipientId,
+        );
+
+        if (!targetRecipientId) {
+          continue;
+        }
+
+        await transaction.recipientIdentifier.create({
+          data: {
+            recipientId: targetRecipientId,
+            partnerId: sourceIdentifier.partnerId,
+            environment: PartnerEnvironment.PRODUCTION,
+            kind: sourceIdentifier.kind,
+            rawValue: sourceIdentifier.rawValue,
+            rawValueCiphertext: sourceIdentifier.rawValueCiphertext,
+            normalizedValue: sourceIdentifier.normalizedValue,
+            normalizedValueBlindIndex:
+              sourceIdentifier.normalizedValueBlindIndex,
+            status: sourceIdentifier.status,
+            visibility: sourceIdentifier.visibility,
+            isPrimary: sourceIdentifier.isPrimary,
+            verifiedAt: sourceIdentifier.verifiedAt,
+            expiresAt: sourceIdentifier.expiresAt,
+          },
+        });
+      }
+
+      const sourceDestinations =
+        await transaction.recipientDestination.findMany({
+          where: {
+            id: {
+              in: plan.destinations
+                .filter((destination) => destination.action === 'CREATE')
+                .map((destination) => destination.sourceId),
+            },
+            environment: PartnerEnvironment.SANDBOX,
+            recipient: {
+              partnerId: authenticatedPartner.partnerId,
+            },
+          },
+        });
+
+      for (const sourceDestination of sourceDestinations) {
+        const targetRecipientId = targetRecipientIds.get(
+          sourceDestination.recipientId,
+        );
+
+        if (!targetRecipientId) {
+          continue;
+        }
+
+        await transaction.recipientDestination.create({
+          data: {
+            recipientId: targetRecipientId,
+            environment: PartnerEnvironment.PRODUCTION,
+            assetNetworkId: sourceDestination.assetNetworkId,
+            addressRaw: sourceDestination.addressRaw,
+            addressRawCiphertext: sourceDestination.addressRawCiphertext,
+            addressNormalized: sourceDestination.addressNormalized,
+            addressNormalizedBlindIndex:
+              sourceDestination.addressNormalizedBlindIndex,
+            memoValue: sourceDestination.memoValue,
+            status: DestinationStatus.PENDING,
+            isDefault: sourceDestination.isDefault,
+            effectiveFrom: sourceDestination.effectiveFrom,
+            expiresAt: sourceDestination.expiresAt,
+          },
+        });
+      }
+
+      const sourceWebhooks = await transaction.webhookEndpoint.findMany({
+        where: {
+          id: {
+            in: plan.webhooks
+              .filter((webhook) => webhook.action === 'CREATE')
+              .map((webhook) => webhook.sourceId),
+          },
+          partnerId: authenticatedPartner.partnerId,
+          environment: PartnerEnvironment.SANDBOX,
+        },
+      });
+
+      for (const sourceWebhook of sourceWebhooks) {
+        const createdWebhook = await transaction.webhookEndpoint.create({
+          data: {
+            partnerId: sourceWebhook.partnerId,
+            environment: PartnerEnvironment.PRODUCTION,
+            label: sourceWebhook.label,
+            url: sourceWebhook.url,
+            eventTypes: sourceWebhook.eventTypes,
+            signingSecretHash: '',
+            signingSecretVersion: 1,
+            status: sourceWebhook.status,
+          },
+        });
+        const signingSecret = deriveWebhookSigningSecret(
+          createdWebhook.id,
+          createdWebhook.signingSecretVersion,
+          masterSecret,
+        );
+
+        await transaction.webhookEndpoint.update({
+          where: {
+            id: createdWebhook.id,
+          },
+          data: {
+            signingSecretHash: hashSecret(signingSecret),
+          },
+        });
+
+        createdWebhookSecrets.push({
+          endpointId: createdWebhook.id,
+          label: createdWebhook.label,
+          signingSecret,
+        });
+      }
+
+      await this.auditService.recordEvent(
+        {
+          ...this.buildPartnerAuditContext(authenticatedPartner),
+          subjectPartnerId: authenticatedPartner.partnerId,
+          action: 'partner.sandbox_promoted',
+          entityType: 'Partner',
+          entityId: authenticatedPartner.partnerId,
+          summary: `Promoted sandbox setup to production for '${authenticatedPartner.partnerSlug}'.`,
+          metadata: {
+            createdRecipientCount: createdRecipientIds.size,
+            createdIdentifierCount: plan.summary.identifiersToCreate,
+            createdDestinationCount: plan.summary.destinationsToCreate,
+            createdWebhookCount: createdWebhookSecrets.length,
+          },
+        },
+        transaction,
+      );
+    });
+
+    return {
+      ...plan,
+      applied: true,
+      createdWebhookSecrets,
+      status: 'APPLIED',
+    };
+  }
+
   async listAdminPartners() {
     const partners = await this.prismaService.partner.findMany({
       orderBy: [
@@ -1956,6 +2251,8 @@ export class PartnersService {
       partnerId: partnerUser.partnerId,
       partnerSlug: partnerUser.partner.slug,
       partnerDisplayName: partnerUser.partner.displayName,
+      partnerSandboxEnabled: partnerUser.partner.sandboxEnabled,
+      partnerProductionEnabled: partnerUser.partner.productionEnabled,
       partnerUserId: partnerUser.id,
       email: partnerUser.email,
       fullName: partnerUser.fullName,
@@ -2025,6 +2322,7 @@ export class PartnersService {
           infer: true,
         }),
     );
+    const environment = this.resolveDashboardSessionEnvironment(invite.partner);
 
     return this.prismaService.$transaction(async (transaction) => {
       const partnerUser = await transaction.partnerUser.create({
@@ -2044,6 +2342,7 @@ export class PartnersService {
       const session = await transaction.dashboardSession.create({
         data: {
           partnerUserId: partnerUser.id,
+          environment,
           keyPrefix: generatedSession.keyPrefix,
           secretHash: generatedSession.secretHash,
           expiresAt,
@@ -2102,6 +2401,7 @@ export class PartnersService {
 
       return {
         accessToken: generatedSession.secret,
+        environment,
         expiresAt: session.expiresAt.toISOString(),
         partner: {
           id: invite.partner.id,
@@ -2163,6 +2463,63 @@ export class PartnersService {
     };
   }
 
+  async selectDashboardSessionEnvironment(
+    authenticatedPartner: AuthenticatedPartner,
+    environment: PartnerEnvironment,
+  ) {
+    if (
+      authenticatedPartner.actorType !== 'PARTNER_USER' ||
+      !authenticatedPartner.dashboardSessionId ||
+      !authenticatedPartner.partnerUserId
+    ) {
+      throw new ForbiddenException(
+        'Only dashboard users can select a dashboard environment.',
+      );
+    }
+
+    const partner = await this.getPartnerByIdOrThrow(
+      authenticatedPartner.partnerId,
+    );
+
+    this.assertPartnerEnvironmentEnabled(partner, environment);
+
+    const updatedSession = await this.prismaService.dashboardSession.updateMany(
+      {
+        where: {
+          id: authenticatedPartner.dashboardSessionId,
+          partnerUserId: authenticatedPartner.partnerUserId,
+          revokedAt: null,
+        },
+        data: {
+          environment,
+        },
+      },
+    );
+
+    if (updatedSession.count === 0) {
+      throw new UnauthorizedException('No dashboard session is active.');
+    }
+
+    await this.auditService.recordEvent({
+      actorType: AuditActorType.USER,
+      actorPartnerId: authenticatedPartner.partnerId,
+      actorIdentifier: authenticatedPartner.actorIdentifier,
+      subjectPartnerId: authenticatedPartner.partnerId,
+      action: 'partner.dashboard_session.environment_selected',
+      entityType: 'DashboardSession',
+      entityId: authenticatedPartner.dashboardSessionId,
+      summary: `Selected ${environment.toLowerCase()} dashboard environment for partner '${partner.slug}'.`,
+      metadata: {
+        environment,
+        partnerSlug: partner.slug,
+      },
+    });
+
+    return {
+      environment,
+    };
+  }
+
   async getPartnerProfile(authenticatedPartner: AuthenticatedPartner) {
     const [
       partner,
@@ -2221,6 +2578,7 @@ export class PartnersService {
       authenticatedActor: {
         type: authenticatedPartner.actorType,
         identifier: authenticatedPartner.actorIdentifier,
+        environment: authenticatedPartner.environment,
         scopes: authenticatedPartner.scopes,
       },
       authenticatedCredential: authenticatedPartner.credentialId
@@ -2838,6 +3196,7 @@ export class PartnersService {
       partnerStatus: dashboardSession.partnerUser.partner.status,
       environment: this.resolveDashboardSessionEnvironment(
         dashboardSession.partnerUser.partner,
+        dashboardSession.environment,
       ),
       partnerPricingPlan: dashboardSession.partnerUser.partner.pricingPlan,
       partnerCapabilities: this.buildPartnerCapabilities(
@@ -2859,6 +3218,8 @@ export class PartnersService {
     partnerId: string;
     partnerSlug: string;
     partnerDisplayName: string;
+    partnerSandboxEnabled: boolean;
+    partnerProductionEnabled: boolean;
     partnerUserId: string;
     email: string;
     fullName: string;
@@ -2872,12 +3233,18 @@ export class PartnersService {
           infer: true,
         }),
     );
+    const environment = this.resolveDashboardSessionEnvironment({
+      slug: params.partnerSlug,
+      sandboxEnabled: params.partnerSandboxEnabled,
+      productionEnabled: params.partnerProductionEnabled,
+    });
 
     const session = await this.prismaService.$transaction(
       async (transaction) => {
         const createdSession = await transaction.dashboardSession.create({
           data: {
             partnerUserId: params.partnerUserId,
+            environment,
             keyPrefix: generatedSession.keyPrefix,
             secretHash: generatedSession.secretHash,
             expiresAt,
@@ -2922,6 +3289,7 @@ export class PartnersService {
 
     return {
       accessToken: generatedSession.secret,
+      environment,
       expiresAt: session.expiresAt.toISOString(),
       partner: {
         id: params.partnerId,
@@ -3415,6 +3783,352 @@ export class PartnersService {
     };
   }
 
+  private async buildSandboxPromotionPlan(
+    authenticatedPartner: AuthenticatedPartner,
+    applied: boolean,
+  ): Promise<SandboxPromotionPlan> {
+    const partner = await this.getPartnerByIdOrThrow(
+      authenticatedPartner.partnerId,
+    );
+    const blockers: SandboxPromotionItem[] = [];
+    const conflicts: SandboxPromotionItem[] = [];
+    const recipients: SandboxPromotionPlan['recipients'] = [];
+    const identifiers: SandboxPromotionPlan['identifiers'] = [];
+    const destinations: SandboxPromotionPlan['destinations'] = [];
+    const webhooks: SandboxPromotionPlan['webhooks'] = [];
+
+    if (authenticatedPartner.actorType !== 'PARTNER_USER') {
+      blockers.push({
+        action: 'BLOCKED',
+        sourceId: authenticatedPartner.partnerId,
+        reason: 'Promotion requires a dashboard user session.',
+      });
+    }
+
+    if (!partner.sandboxEnabled) {
+      blockers.push({
+        action: 'BLOCKED',
+        sourceId: partner.id,
+        reason: 'Sandbox access is not enabled for this partner.',
+      });
+    }
+
+    if (!partner.productionEnabled) {
+      blockers.push({
+        action: 'BLOCKED',
+        sourceId: partner.id,
+        reason: 'Production access must be enabled before promotion.',
+      });
+    }
+
+    const [
+      sandboxRecipients,
+      productionRecipients,
+      productionIdentifiers,
+      sandboxWebhooks,
+      productionWebhooks,
+    ] = await Promise.all([
+      this.prismaService.recipient.findMany({
+        where: {
+          partnerId: authenticatedPartner.partnerId,
+          environment: PartnerEnvironment.SANDBOX,
+        },
+        include: {
+          identifiers: true,
+          destinations: true,
+        },
+        orderBy: {
+          createdAt: 'asc',
+        },
+      }),
+      this.prismaService.recipient.findMany({
+        where: {
+          partnerId: authenticatedPartner.partnerId,
+          environment: PartnerEnvironment.PRODUCTION,
+        },
+        include: {
+          identifiers: true,
+          destinations: true,
+        },
+      }),
+      this.prismaService.recipientIdentifier.findMany({
+        where: {
+          partnerId: authenticatedPartner.partnerId,
+          environment: PartnerEnvironment.PRODUCTION,
+        },
+      }),
+      this.prismaService.webhookEndpoint.findMany({
+        where: {
+          partnerId: authenticatedPartner.partnerId,
+          environment: PartnerEnvironment.SANDBOX,
+        },
+        orderBy: {
+          createdAt: 'asc',
+        },
+      }),
+      this.prismaService.webhookEndpoint.findMany({
+        where: {
+          partnerId: authenticatedPartner.partnerId,
+          environment: PartnerEnvironment.PRODUCTION,
+        },
+      }),
+    ]);
+
+    const productionRecipientByExternalId = new Map(
+      productionRecipients.map((recipient) => [
+        recipient.externalRecipientId,
+        recipient,
+      ]),
+    );
+
+    for (const sandboxRecipient of sandboxRecipients) {
+      if (sandboxRecipient.status !== RecipientStatus.ACTIVE) {
+        const item = {
+          action: 'BLOCKED' as const,
+          sourceId: sandboxRecipient.id,
+          externalRecipientId: sandboxRecipient.externalRecipientId,
+          reason: `Recipient is ${sandboxRecipient.status.toLowerCase()}.`,
+        };
+        recipients.push(item);
+        blockers.push(item);
+        continue;
+      }
+
+      const productionRecipient = productionRecipientByExternalId.get(
+        sandboxRecipient.externalRecipientId,
+      );
+      const item = {
+        action: productionRecipient ? 'ALREADY_PRESENT' : 'CREATE',
+        sourceId: sandboxRecipient.id,
+        targetId: productionRecipient?.id,
+        externalRecipientId: sandboxRecipient.externalRecipientId,
+      } satisfies SandboxPromotionPlan['recipients'][number];
+
+      recipients.push(item);
+
+      for (const identifier of sandboxRecipient.identifiers) {
+        if (identifier.status !== 'ACTIVE') {
+          const blockedIdentifier = {
+            action: 'BLOCKED' as const,
+            sourceId: identifier.id,
+            kind: identifier.kind,
+            recipientExternalId: sandboxRecipient.externalRecipientId,
+            reason: `Identifier is ${identifier.status.toLowerCase()}.`,
+          };
+          identifiers.push(blockedIdentifier);
+          blockers.push(blockedIdentifier);
+          continue;
+        }
+
+        const matchingIdentifier = this.findMatchingProductionIdentifier(
+          productionIdentifiers,
+          identifier,
+        );
+        const matchingAllowed =
+          !matchingIdentifier ||
+          (productionRecipient !== undefined &&
+            matchingIdentifier.recipientId === productionRecipient.id);
+        const identifierItem = {
+          action: !matchingIdentifier
+            ? 'CREATE'
+            : matchingAllowed
+              ? 'ALREADY_PRESENT'
+              : 'CONFLICT',
+          sourceId: identifier.id,
+          targetId: matchingIdentifier?.id,
+          kind: identifier.kind,
+          recipientExternalId: sandboxRecipient.externalRecipientId,
+          reason: matchingAllowed
+            ? undefined
+            : 'Identifier already belongs to a different production recipient.',
+        } satisfies SandboxPromotionPlan['identifiers'][number];
+
+        identifiers.push(identifierItem);
+
+        if (identifierItem.action === 'CONFLICT') {
+          conflicts.push(identifierItem);
+        }
+      }
+
+      for (const destination of sandboxRecipient.destinations) {
+        if (
+          destination.status === DestinationStatus.REVOKED ||
+          destination.status === DestinationStatus.EXPIRED
+        ) {
+          const blockedDestination = {
+            action: 'BLOCKED' as const,
+            sourceId: destination.id,
+            assetNetworkId: destination.assetNetworkId,
+            address: destination.addressRaw,
+            recipientExternalId: sandboxRecipient.externalRecipientId,
+            reason: `Destination is ${destination.status.toLowerCase()}.`,
+          };
+          destinations.push(blockedDestination);
+          blockers.push(blockedDestination);
+          continue;
+        }
+
+        const matchingDestination = productionRecipient
+          ? this.findMatchingProductionDestination(
+              productionRecipient.destinations,
+              destination,
+            )
+          : null;
+        const destinationItem = {
+          action: matchingDestination ? 'ALREADY_PRESENT' : 'CREATE',
+          sourceId: destination.id,
+          targetId: matchingDestination?.id,
+          assetNetworkId: destination.assetNetworkId,
+          address: destination.addressRaw,
+          recipientExternalId: sandboxRecipient.externalRecipientId,
+        } satisfies SandboxPromotionPlan['destinations'][number];
+
+        destinations.push(destinationItem);
+      }
+    }
+
+    for (const sandboxWebhook of sandboxWebhooks) {
+      if (sandboxWebhook.status === WebhookStatus.DISABLED) {
+        const blockedWebhook = {
+          action: 'BLOCKED' as const,
+          sourceId: sandboxWebhook.id,
+          label: sandboxWebhook.label,
+          url: sandboxWebhook.url,
+          reason: 'Webhook is disabled.',
+        };
+        webhooks.push(blockedWebhook);
+        blockers.push(blockedWebhook);
+        continue;
+      }
+
+      const matchingWebhook = productionWebhooks.find(
+        (webhook) => webhook.url === sandboxWebhook.url,
+      );
+      const eventTypesMatch =
+        !matchingWebhook ||
+        this.haveSameValues(
+          matchingWebhook.eventTypes,
+          sandboxWebhook.eventTypes,
+        );
+      const webhookItem = {
+        action: !matchingWebhook
+          ? 'CREATE'
+          : eventTypesMatch
+            ? 'ALREADY_PRESENT'
+            : 'CONFLICT',
+        sourceId: sandboxWebhook.id,
+        targetId: matchingWebhook?.id,
+        label: sandboxWebhook.label,
+        url: sandboxWebhook.url,
+        reason: eventTypesMatch
+          ? undefined
+          : 'Production webhook with the same URL has different event subscriptions.',
+      } satisfies SandboxPromotionPlan['webhooks'][number];
+
+      webhooks.push(webhookItem);
+
+      if (webhookItem.action === 'CONFLICT') {
+        conflicts.push(webhookItem);
+      }
+    }
+
+    const summary = {
+      recipientsToCreate: recipients.filter((item) => item.action === 'CREATE')
+        .length,
+      identifiersToCreate: identifiers.filter(
+        (item) => item.action === 'CREATE',
+      ).length,
+      destinationsToCreate: destinations.filter(
+        (item) => item.action === 'CREATE',
+      ).length,
+      webhooksToCreate: webhooks.filter((item) => item.action === 'CREATE')
+        .length,
+      conflicts: conflicts.length,
+      blockers: blockers.length,
+    };
+
+    return {
+      applied,
+      blockers,
+      conflicts,
+      createdWebhookSecrets: [],
+      destinations,
+      identifiers,
+      recipients,
+      status:
+        blockers.length > 0 || conflicts.length > 0
+          ? 'BLOCKED'
+          : applied
+            ? 'APPLIED'
+            : 'READY',
+      summary,
+      webhooks,
+    };
+  }
+
+  private findMatchingProductionIdentifier(
+    productionIdentifiers: Array<{
+      id: string;
+      kind: string;
+      normalizedValue: string | null;
+      normalizedValueBlindIndex: string | null;
+      recipientId: string;
+    }>,
+    sandboxIdentifier: {
+      kind: string;
+      normalizedValue: string | null;
+      normalizedValueBlindIndex: string | null;
+    },
+  ) {
+    return productionIdentifiers.find(
+      (identifier) =>
+        identifier.kind === sandboxIdentifier.kind &&
+        ((sandboxIdentifier.normalizedValue !== null &&
+          identifier.normalizedValue === sandboxIdentifier.normalizedValue) ||
+          (sandboxIdentifier.normalizedValueBlindIndex !== null &&
+            identifier.normalizedValueBlindIndex ===
+              sandboxIdentifier.normalizedValueBlindIndex)),
+    );
+  }
+
+  private findMatchingProductionDestination(
+    productionDestinations: Array<{
+      id: string;
+      addressNormalized: string | null;
+      addressNormalizedBlindIndex: string | null;
+      assetNetworkId: string;
+      memoValue: string;
+    }>,
+    sandboxDestination: {
+      addressNormalized: string | null;
+      addressNormalizedBlindIndex: string | null;
+      assetNetworkId: string;
+      memoValue: string;
+    },
+  ) {
+    return productionDestinations.find(
+      (destination) =>
+        destination.assetNetworkId === sandboxDestination.assetNetworkId &&
+        destination.memoValue === sandboxDestination.memoValue &&
+        ((sandboxDestination.addressNormalized !== null &&
+          destination.addressNormalized ===
+            sandboxDestination.addressNormalized) ||
+          (sandboxDestination.addressNormalizedBlindIndex !== null &&
+            destination.addressNormalizedBlindIndex ===
+              sandboxDestination.addressNormalizedBlindIndex)),
+    );
+  }
+
+  private haveSameValues(left: readonly string[], right: readonly string[]) {
+    if (left.length !== right.length) {
+      return false;
+    }
+
+    const leftValues = new Set(left);
+
+    return right.every((value) => leftValues.has(value));
+  }
+
   private buildPartnerCapabilities(partner: Partner) {
     return {
       apiConsumerEnabled: partner.apiConsumerEnabled,
@@ -3466,8 +4180,20 @@ export class PartnersService {
   }
 
   private resolveDashboardSessionEnvironment(
-    partner: Pick<Partner, 'productionEnabled' | 'sandboxEnabled'>,
+    partner: Pick<Partner, 'productionEnabled' | 'sandboxEnabled' | 'slug'>,
+    selectedEnvironment?: PartnerEnvironment | null,
   ): PartnerEnvironment {
+    if (selectedEnvironment) {
+      try {
+        this.assertPartnerEnvironmentEnabled(partner, selectedEnvironment);
+        return selectedEnvironment;
+      } catch (error: unknown) {
+        if (!(error instanceof ForbiddenException)) {
+          throw error;
+        }
+      }
+    }
+
     if (partner.sandboxEnabled) {
       return PartnerEnvironment.SANDBOX;
     }
