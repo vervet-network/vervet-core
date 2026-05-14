@@ -4773,8 +4773,10 @@ export class PartnersService {
       canRequest,
       canCancel,
       blockedReason,
-      blockedReasonDescription:
-        this.describeProductionApprovalBlockedReason(blockedReason),
+      blockedReasonDescription: this.describeProductionApprovalBlockedReason(
+        blockedReason,
+        nextAction,
+      ),
       latestRequest: latestProductionApprovalRequest,
     };
   }
@@ -4807,10 +4809,11 @@ export class PartnersService {
     }
 
     if (
-      (partner.dataPartnerEnabled || partner.fullAttestationPartnerEnabled) &&
-      partner.feedHealthStatus !== PartnerFeedHealthStatus.HEALTHY
+      nextAction !== null &&
+      nextAction !== 'request_production_approval' &&
+      nextAction !== 'await_production_review'
     ) {
-      return 'feed_health_not_ready';
+      return 'onboarding_incomplete';
     }
 
     if (!productionSetupReady) {
@@ -4818,11 +4821,10 @@ export class PartnersService {
     }
 
     if (
-      nextAction !== null &&
-      nextAction !== 'request_production_approval' &&
-      nextAction !== 'await_production_review'
+      (partner.dataPartnerEnabled || partner.fullAttestationPartnerEnabled) &&
+      partner.feedHealthStatus !== PartnerFeedHealthStatus.HEALTHY
     ) {
-      return 'onboarding_incomplete';
+      return 'feed_health_not_ready';
     }
 
     return null;
@@ -4841,9 +4843,19 @@ export class PartnersService {
 
   private describeProductionApprovalBlockedReason(
     blockedReason: string | null,
+    nextAction: string | null = null,
   ) {
     if (!blockedReason) {
       return 'Review readiness requirements before requesting production approval.';
+    }
+
+    if (
+      blockedReason === 'onboarding_incomplete' &&
+      nextAction !== null &&
+      nextAction !== 'request_production_approval' &&
+      nextAction !== 'await_production_review'
+    ) {
+      return `Complete '${this.describeOnboardingAction(nextAction)}' before requesting production approval.`;
     }
 
     return (
