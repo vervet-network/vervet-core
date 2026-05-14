@@ -260,6 +260,7 @@ export class DashboardMetadataService {
         'run_sandbox_request',
         'map_recipient_data',
         'ingest_attestation_data',
+        'promote_sandbox_to_production',
         'request_production_approval',
       ] as const
     ).map((key) => ({
@@ -377,6 +378,12 @@ export class DashboardMetadataService {
         description:
           'Confirm that trust artifacts are landing correctly and that stale data does not block production readiness.',
         href: '/data-feed-health',
+      });
+      steps.push({
+        title: onboardingActionCatalog.promote_sandbox_to_production.label,
+        description:
+          'Copy reviewed sandbox trust objects into the production workspace before requesting approval.',
+        href: '/sandbox',
       });
     }
 

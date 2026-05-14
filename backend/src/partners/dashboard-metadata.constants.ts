@@ -47,6 +47,14 @@ export const onboardingActionCatalog = {
     ctaLabel: 'Open Attestations',
     blockedBy: 'data_partner_capability_disabled',
   },
+  promote_sandbox_to_production: {
+    label: 'Prepare production data',
+    description:
+      'Promote sandbox recipients, destinations, and webhooks into the production workspace before requesting review.',
+    href: '/sandbox',
+    ctaLabel: 'Open Sandbox Promotion',
+    blockedBy: null,
+  },
   request_production_approval: {
     label: 'Request production approval',
     description:
@@ -77,6 +85,10 @@ export const productionApprovalBlockedReasonDescriptions: Record<
   pending_review: 'A production approval request is already pending review.',
   feed_health_not_ready:
     'Feed health must be healthy before production approval can be requested.',
+  production_setup_not_ready:
+    'Prepare production recipients and destinations before requesting production approval.',
+  missing_requested_corridors:
+    'Select at least one production corridor before requesting production approval.',
   onboarding_incomplete:
     'Complete the remaining onboarding steps before requesting production approval.',
 };

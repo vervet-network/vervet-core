@@ -5,7 +5,10 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import type { PartnerOnboardingStage } from '@prisma/client';
+import {
+  PartnerEnvironment,
+  type PartnerOnboardingStage,
+} from '@prisma/client';
 import { Reflector } from '@nestjs/core';
 import { PartnersService } from '../partners/partners.service';
 import type {
@@ -60,15 +63,15 @@ export class PartnerApiKeyAuthGuard implements CanActivate {
         accessToken,
         requiredScopes,
       );
-    this.assertPartnerAccessPolicy(request.authenticatedPartner, context);
+    await this.assertPartnerAccessPolicy(request.authenticatedPartner, context);
 
     return true;
   }
 
-  private assertPartnerAccessPolicy(
+  private async assertPartnerAccessPolicy(
     authenticatedPartner: AuthenticatedPartner,
     context: ExecutionContext,
-  ): void {
+  ): Promise<void> {
     const normalizedPolicies = [
       this.reflector.get<PartnerAccessPolicyDefinition>(
         partnerAccessPolicyDecorator,
@@ -178,6 +181,18 @@ export class PartnerApiKeyAuthGuard implements CanActivate {
       ) {
         throw new ForbiddenException(
           'This endpoint requires sandbox or production access for the partner.',
+        );
+      }
+
+      if (
+        policy.requireOperationalEnvironment &&
+        authenticatedPartner.environment === PartnerEnvironment.PRODUCTION &&
+        !(await this.partnersService.hasGrantedProductionCorridor(
+          authenticatedPartner.partnerId,
+        ))
+      ) {
+        throw new ForbiddenException(
+          'Production operational access requires at least one granted production corridor.',
         );
       }
     }

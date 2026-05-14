@@ -237,6 +237,10 @@ const corridorAssetNetworkSelect = {
   },
 } satisfies Prisma.AssetNetworkSelect;
 
+type ProductionCorridorAssetNetworkRecord = Prisma.AssetNetworkGetPayload<{
+  select: typeof corridorAssetNetworkSelect;
+}>;
+
 const requestedProductionApprovalCorridorSelect = {
   id: true,
   assetNetwork: {
@@ -449,6 +453,8 @@ export interface PartnerOperationalCounts {
   activeSigningKeyCount: number;
   activeWebhookCount: number;
   activeRecipientCount: number;
+  activeProductionRecipientCount: number;
+  productionDestinationCount: number;
   verifiedAttestationCount: number;
   resolutionRequestCount: number;
 }
@@ -1482,6 +1488,17 @@ export class PartnersService {
     );
   }
 
+  async hasGrantedProductionCorridor(partnerId: string): Promise<boolean> {
+    const count = await this.prismaService.partnerProductionCorridor.count({
+      where: {
+        partnerId,
+        status: PartnerProductionCorridorStatus.GRANTED,
+      },
+    });
+
+    return count > 0;
+  }
+
   async listAdminProductionApprovalRequests(
     listProductionApprovalRequestsDto: ListAdminProductionApprovalRequestsDto,
   ) {
@@ -1590,9 +1607,22 @@ export class PartnersService {
     const requestedAssetNetworkIds = this.normalizeRequestedAssetNetworkIds(
       requestProductionApprovalDto.assetNetworkIds,
     );
+
+    if (requestedAssetNetworkIds.length === 0) {
+      throw new BadRequestException(
+        'Select at least one production corridor before requesting production approval.',
+      );
+    }
+
     const requestedCorridors = requestedAssetNetworkIds.length
       ? await this.getActiveAssetNetworksByIds(requestedAssetNetworkIds)
       : [];
+
+    await this.assertDataContributorProductionSetupReady(
+      partner,
+      counts,
+      requestedCorridors,
+    );
 
     const createdRequestId = await this.prismaService.$transaction(
       async (transaction) => {
@@ -1764,10 +1794,9 @@ export class PartnersService {
     }
 
     const reviewedAt = new Date();
-    const nextStatus =
-      reviewProductionApprovalRequestDto.decision === 'APPROVED'
-        ? ProductionApprovalRequestStatus.APPROVED
-        : ProductionApprovalRequestStatus.REJECTED;
+    const nextStatus = this.resolveProductionApprovalReviewStatus(
+      reviewProductionApprovalRequestDto.decision,
+    );
     const reviewNote = this.normalizeOptionalNote(
       reviewProductionApprovalRequestDto.reviewNote,
     );
@@ -1788,6 +1817,49 @@ export class PartnersService {
     ) {
       throw new BadRequestException(
         'At least one production corridor must be approved before production access can be granted.',
+      );
+    }
+
+    if (nextStatus === ProductionApprovalRequestStatus.APPROVED) {
+      const [partner, counts] = await Promise.all([
+        this.getPartnerByIdOrThrow(existingRequest.partner.id),
+        this.getPartnerOperationalCounts(existingRequest.partner.id),
+      ]);
+      const nextAction = this.resolveNextRecommendedAction(
+        partner,
+        counts,
+        existingRequest,
+      );
+
+      if (partner.productionEnabled) {
+        throw new ConflictException(
+          `Partner '${partner.slug}' is already production approved.`,
+        );
+      }
+
+      if (
+        nextAction !== null &&
+        nextAction !== 'request_production_approval' &&
+        nextAction !== 'await_production_review'
+      ) {
+        throw new BadRequestException(
+          'The partner no longer satisfies production approval readiness requirements.',
+        );
+      }
+
+      if (
+        (partner.dataPartnerEnabled || partner.fullAttestationPartnerEnabled) &&
+        partner.feedHealthStatus !== PartnerFeedHealthStatus.HEALTHY
+      ) {
+        throw new BadRequestException(
+          'Data partners must have healthy feed health before production access can be approved.',
+        );
+      }
+
+      await this.assertDataContributorProductionSetupReady(
+        partner,
+        counts,
+        approvedCorridorAssets,
       );
     }
 
@@ -1878,7 +1950,7 @@ export class PartnersService {
             action: 'partner.production_approval.reviewed',
             entityType: 'PartnerProductionApprovalRequest',
             entityId: reviewedRequest.id,
-            summary: `${reviewProductionApprovalRequestDto.decision === 'APPROVED' ? 'Approved' : 'Rejected'} production approval for '${existingRequest.partner.slug}'.`,
+            summary: `${this.describeProductionApprovalDecision(reviewProductionApprovalRequestDto.decision)} production approval for '${existingRequest.partner.slug}'.`,
             metadata: {
               status: nextStatus,
               reviewNote,
@@ -3416,6 +3488,8 @@ export class PartnersService {
       activeSigningKeyCount,
       activeWebhookCount,
       activeRecipientCount,
+      activeProductionRecipientCount,
+      productionDestinationCount,
       verifiedAttestationCount,
       resolutionRequestCount,
     ] = await Promise.all([
@@ -3447,6 +3521,25 @@ export class PartnersService {
           status: RecipientStatus.ACTIVE,
         },
       }),
+      this.prismaService.recipient.count({
+        where: {
+          partnerId,
+          environment: PartnerEnvironment.PRODUCTION,
+          status: RecipientStatus.ACTIVE,
+        },
+      }),
+      this.prismaService.recipientDestination.count({
+        where: {
+          environment: PartnerEnvironment.PRODUCTION,
+          status: {
+            in: [DestinationStatus.PENDING, DestinationStatus.ACTIVE],
+          },
+          recipient: {
+            partnerId,
+            status: RecipientStatus.ACTIVE,
+          },
+        },
+      }),
       this.prismaService.attestation.count({
         where: {
           partnerId,
@@ -3465,6 +3558,8 @@ export class PartnersService {
       activeSigningKeyCount,
       activeWebhookCount,
       activeRecipientCount,
+      activeProductionRecipientCount,
+      productionDestinationCount,
       verifiedAttestationCount,
       resolutionRequestCount,
     };
@@ -3687,6 +3782,98 @@ export class PartnersService {
     return corridors;
   }
 
+  private async assertDataContributorProductionSetupReady(
+    partner: Pick<
+      Partner,
+      'id' | 'dataPartnerEnabled' | 'fullAttestationPartnerEnabled' | 'slug'
+    >,
+    counts: Pick<
+      PartnerOperationalCounts,
+      'activeProductionRecipientCount' | 'productionDestinationCount'
+    >,
+    requestedCorridors: ProductionCorridorAssetNetworkRecord[],
+  ) {
+    if (!this.isDataContributorPartner(partner)) {
+      return;
+    }
+
+    if (counts.activeProductionRecipientCount === 0) {
+      throw new BadRequestException(
+        'Data partners must promote or create at least one production recipient before requesting production approval.',
+      );
+    }
+
+    if (counts.productionDestinationCount === 0) {
+      throw new BadRequestException(
+        'Data partners must promote or create at least one production destination before requesting production approval.',
+      );
+    }
+
+    const coveredCorridorRows =
+      await this.prismaService.recipientDestination.findMany({
+        where: {
+          assetNetworkId: {
+            in: requestedCorridors.map((corridor) => corridor.id),
+          },
+          environment: PartnerEnvironment.PRODUCTION,
+          status: {
+            in: [DestinationStatus.PENDING, DestinationStatus.ACTIVE],
+          },
+          recipient: {
+            partnerId: partner.id,
+            environment: PartnerEnvironment.PRODUCTION,
+            status: RecipientStatus.ACTIVE,
+          },
+        },
+        select: {
+          assetNetworkId: true,
+        },
+        distinct: ['assetNetworkId'],
+      });
+    const coveredCorridorIds = new Set(
+      coveredCorridorRows.map((row) => row.assetNetworkId),
+    );
+    const missingCorridors = requestedCorridors.filter(
+      (corridor) => !coveredCorridorIds.has(corridor.id),
+    );
+
+    if (missingCorridors.length > 0) {
+      throw new BadRequestException(
+        `Data partners must prepare production destination data for requested corridors before approval: ${missingCorridors
+          .map((corridor) => `${corridor.chain.slug}/${corridor.asset.symbol}`)
+          .join(', ')}.`,
+      );
+    }
+  }
+
+  private resolveProductionApprovalReviewStatus(
+    decision: ReviewProductionApprovalRequestDto['decision'],
+  ) {
+    switch (decision) {
+      case 'APPROVED':
+        return ProductionApprovalRequestStatus.APPROVED;
+      case 'REQUEST_CHANGES':
+        return ProductionApprovalRequestStatus.CHANGES_REQUESTED;
+      case 'REJECTED':
+      default:
+        return ProductionApprovalRequestStatus.REJECTED;
+    }
+  }
+
+  private describeProductionApprovalDecision(
+    decision: ReviewProductionApprovalRequestDto['decision'],
+  ) {
+    switch (decision) {
+      case 'APPROVED':
+        return 'Approved';
+      case 'REQUEST_CHANGES':
+        return 'Requested changes for';
+      case 'REJECTED':
+      default:
+        return 'Rejected';
+    }
+  }
+
   private async buildAdminPartnerWorkspaceRecord(partner: AdminPartnerRecord) {
     const [
       counts,
@@ -3810,14 +3997,6 @@ export class PartnersService {
         action: 'BLOCKED',
         sourceId: partner.id,
         reason: 'Sandbox access is not enabled for this partner.',
-      });
-    }
-
-    if (!partner.productionEnabled) {
-      blockers.push({
-        action: 'BLOCKED',
-        sourceId: partner.id,
-        reason: 'Production access must be enabled before promotion.',
       });
     }
 
@@ -4334,6 +4513,11 @@ export class PartnersService {
       counts.resolutionRequestCount > 0 ? 'run_sandbox_request' : null,
       counts.activeRecipientCount > 0 ? 'map_recipient_data' : null,
       counts.verifiedAttestationCount > 0 ? 'ingest_attestation_data' : null,
+      this.isDataContributorPartner(partner) &&
+      counts.activeProductionRecipientCount > 0 &&
+      counts.productionDestinationCount > 0
+        ? 'promote_sandbox_to_production'
+        : null,
       latestProductionApprovalRequest?.status ===
       ProductionApprovalRequestStatus.PENDING
         ? 'request_production_approval'
@@ -4439,9 +4623,16 @@ export class PartnersService {
 
     if (
       latestProductionApprovalRequest?.status ===
-      ProductionApprovalRequestStatus.REJECTED
+      ProductionApprovalRequestStatus.CHANGES_REQUESTED
     ) {
       return 'Production review changes requested';
+    }
+
+    if (
+      latestProductionApprovalRequest?.status ===
+      ProductionApprovalRequestStatus.REJECTED
+    ) {
+      return 'Production review rejected';
     }
 
     if (environment === 'SANDBOX_ONLY') {
@@ -4512,6 +4703,14 @@ export class PartnersService {
       return 'ingest_attestation_data';
     }
 
+    if (
+      this.isDataContributorPartner(partner) &&
+      (counts.activeProductionRecipientCount === 0 ||
+        counts.productionDestinationCount === 0)
+    ) {
+      return 'promote_sandbox_to_production';
+    }
+
     if (!partner.productionEnabled) {
       return 'request_production_approval';
     }
@@ -4542,12 +4741,17 @@ export class PartnersService {
       authenticatedUser !== null &&
       (authenticatedUser.role === PartnerUserRole.OWNER ||
         authenticatedUser.role === PartnerUserRole.ADMIN);
+    const productionSetupReady =
+      !this.isDataContributorPartner(partner) ||
+      (counts.activeProductionRecipientCount > 0 &&
+        counts.productionDestinationCount > 0);
     const canRequest =
       actorCanManageApproval &&
       !partner.productionEnabled &&
       latestProductionApprovalRequest?.status !==
         ProductionApprovalRequestStatus.PENDING &&
       (nextAction === 'request_production_approval' || nextAction === null) &&
+      productionSetupReady &&
       (!partner.dataPartnerEnabled && !partner.fullAttestationPartnerEnabled
         ? true
         : partner.feedHealthStatus === PartnerFeedHealthStatus.HEALTHY);
@@ -4562,6 +4766,7 @@ export class PartnersService {
       latestProductionApprovalRequest,
       actorIsDashboardUser,
       actorCanManageApproval,
+      productionSetupReady,
     );
 
     return {
@@ -4580,6 +4785,7 @@ export class PartnersService {
     latestProductionApprovalRequest: PartnerProductionApprovalRequestRecord | null,
     actorIsDashboardUser: boolean,
     actorCanManageApproval: boolean,
+    productionSetupReady: boolean,
   ): string | null {
     if (!actorIsDashboardUser) {
       return 'dashboard_user_required';
@@ -4605,6 +4811,10 @@ export class PartnersService {
       partner.feedHealthStatus !== PartnerFeedHealthStatus.HEALTHY
     ) {
       return 'feed_health_not_ready';
+    }
+
+    if (!productionSetupReady) {
+      return 'production_setup_not_ready';
     }
 
     if (

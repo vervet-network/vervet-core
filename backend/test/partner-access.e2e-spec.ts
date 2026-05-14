@@ -823,15 +823,15 @@ describe('Partner access operations (e2e)', () => {
     ]);
   });
 
-  it('blocks sandbox promotion when production access is not enabled', async () => {
+  it('allows sandbox promotion before production access is enabled', async () => {
     const suffix = createUniqueSuffix();
-    const partnerSlug = `phase16-promote-blocked-${suffix}`;
+    const partnerSlug = `phase16-promote-setup-${suffix}`;
     const email = `${partnerSlug}@example.com`;
     const password = `phase16-promote-password-${suffix}`;
     const partner = await prismaClient.partner.create({
       data: {
         slug: partnerSlug,
-        displayName: `Phase 16 Promotion Blocked ${partnerSlug}`,
+        displayName: `Phase 16 Promotion Setup ${partnerSlug}`,
         partnerType: PartnerType.PAYMENT_PROCESSOR,
         dataPartnerEnabled: true,
         onboardingStage: PartnerOnboardingStage.DATA_MAPPING_IN_PROGRESS,
@@ -855,8 +855,8 @@ describe('Partner access operations (e2e)', () => {
       response.body as unknown,
     );
 
-    expect(promotion.status).toBe('BLOCKED');
-    expect(promotion.summary.blockers).toBeGreaterThan(0);
+    expect(promotion.status).toBe('APPLIED');
+    expect(promotion.summary.blockers).toBe(0);
   });
 
   it('prioritizes signing keys and API credentials for attestation partners', async () => {

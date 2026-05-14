@@ -1,4 +1,5 @@
 import { VervetApiError, VervetPolicyDecisionError } from './errors.js';
+import { createAttestationReplayHeaders } from './attestations.js';
 import type {
   AttestationBatchSubmissionResponse,
   AttestationSubmissionResponse,
@@ -277,13 +278,14 @@ function withAttestationReplayHeaders(options: RequestOptions): RequestOptions {
   const headers = {
     ...options.headers,
   };
+  const replayHeaders = createAttestationReplayHeaders();
 
   if (!hasHeader(headers, 'x-request-nonce')) {
-    headers['X-Request-Nonce'] = createRequestNonce();
+    headers['X-Request-Nonce'] = replayHeaders['X-Request-Nonce'];
   }
 
   if (!hasHeader(headers, 'x-request-timestamp')) {
-    headers['X-Request-Timestamp'] = new Date().toISOString();
+    headers['X-Request-Timestamp'] = replayHeaders['X-Request-Timestamp'];
   }
 
   return {
@@ -298,25 +300,6 @@ function hasHeader(headers: Record<string, string>, name: string): boolean {
   return Object.keys(headers).some(
     (key) => key.toLowerCase() === normalizedName,
   );
-}
-
-function createRequestNonce(): string {
-  const runtimeCrypto = globalThis.crypto;
-
-  if (runtimeCrypto?.randomUUID) {
-    return runtimeCrypto.randomUUID();
-  }
-
-  if (runtimeCrypto?.getRandomValues) {
-    const bytes = new Uint8Array(16);
-    runtimeCrypto.getRandomValues(bytes);
-
-    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
-      '',
-    );
-  }
-
-  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
 export function assertAllowed(

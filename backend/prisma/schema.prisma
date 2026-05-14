@@ -73,6 +73,7 @@ enum ProductionApprovalRequestStatus {
   PENDING
   APPROVED
   REJECTED
+  CHANGES_REQUESTED
   CANCELLED
 }
 

@@ -16,6 +16,10 @@ publishable `@vervet-network/sdk` package.
 - `verifyX402Payment`
 - `enforceX402Payment`
 - `verifyReceipt`
+- attestation key generation
+- canonical attestation signing and validation
+- replay-header creation for attestation submissions
+- no-network attestation dry-runs
 - Express-style middleware
 - Fastify pre-handler
 
@@ -63,6 +67,85 @@ const paymentRequirementsEncrypted = await createByokEncryptedJsonField(
 
 ```bash
 npm run sdk:build
+```
+
+## Attestation SDK And CLI
+
+Data partners should use the SDK or CLI to avoid hand-building signatures. The
+SDK canonicalizes the same fields the backend verifies: partner slug, key id,
+attestation type, sequence number, recipient identifier, chain, asset,
+destination address, memo, and validity window.
+
+```bash
+vervet-attestation generate-key \
+  --key-id acme-key-2026-05 \
+  --private-key-out ./acme-private.pem \
+  --public-key-out ./acme-public.pem \
+  --output ./acme-key-metadata.json
+```
+
+Register `acme-public.pem` in the dashboard, keep `acme-private.pem` in the
+partner backend or signing service, then sign an unsigned attestation:
+
+```bash
+vervet-attestation sign \
+  --input ./unsigned-attestation.json \
+  --private-key ./acme-private.pem \
+  --output ./signed-attestation.json
+```
+
+Validate locally before a real request:
+
+```bash
+vervet-attestation validate \
+  --input ./signed-attestation.json \
+  --public-key ./acme-public.pem \
+  --require-signature
+```
+
+Run a no-network sandbox dry-run:
+
+```bash
+vervet-attestation submit \
+  --input ./signed-attestation.json \
+  --dry-run \
+  --public-key ./acme-public.pem \
+  --base-url "$VERVET_API_URL"
+```
+
+The dry-run prints the exact attestation endpoint, generated replay headers,
+payload hashes, validation result, and JSON body that would be sent. It does not
+call Vervet. To exercise the real sandbox path, submit with a sandbox API key:
+
+```bash
+vervet-attestation submit \
+  --input ./signed-attestation.json \
+  --api-key "$VERVET_SANDBOX_API_KEY" \
+  --base-url "$VERVET_API_URL"
+```
+
+Programmatic equivalents are exported from the SDK:
+
+```ts
+import {
+  createAttestationSubmissionDryRun,
+  createSignedAttestation,
+  generateEd25519SigningKeyPair,
+  validateAttestationRequest,
+} from '@vervet-network/sdk';
+
+const key = generateEd25519SigningKeyPair({ keyId: 'acme-key-2026-05' });
+const signed = createSignedAttestation(unsignedAttestation, {
+  privateKeyPem: key.privateKeyPem,
+});
+const validation = validateAttestationRequest(signed, {
+  publicKeyPem: key.publicKeyPem,
+  requireSignature: true,
+});
+const dryRun = createAttestationSubmissionDryRun(signed, {
+  baseUrl: 'https://api.vervet.example',
+  publicKeyPem: key.publicKeyPem,
+});
 ```
 
 ## Coverage Discovery Example

@@ -2,17 +2,27 @@ import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { PrismaPg } from '@prisma/adapter-pg';
 import {
+  AttestationType,
   ChainFamily,
+  DestinationStatus,
+  PartnerEnvironment,
+  PartnerFeedHealthStatus,
+  PartnerOnboardingStage,
+  PartnerProductionCorridorStatus,
   PartnerType,
   PartnerUserRole,
   PrismaClient,
   QueryType,
+  RecipientStatus,
   ResolutionOutcome,
   RiskLevel,
+  SigningKeyAlgorithm,
+  SigningKeyStatus,
   TokenStandard,
+  VerificationStatus,
   WebhookStatus,
 } from '@prisma/client';
-import { randomBytes } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import request from 'supertest';
 import { App } from 'supertest/types';
@@ -40,7 +50,12 @@ interface DashboardLoginResponse {
 
 interface ProductionApprovalRequestResponse {
   id: string;
-  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
+  status:
+    | 'PENDING'
+    | 'APPROVED'
+    | 'REJECTED'
+    | 'CHANGES_REQUESTED'
+    | 'CANCELLED';
   requestedAt: string;
   reviewedAt: string | null;
   requestNote: string | null;
@@ -249,11 +264,15 @@ describe('Production approval workflow (e2e)', () => {
     const context = await createProductionReadyDashboardContext({
       role: PartnerUserRole.OWNER,
     });
+    const requestedAssetNetwork =
+      await createAssetNetworkFixture('approval-cancel');
 
     const requestResponse = await request(app.getHttpServer())
       .post('/v1/partners/me/production-approval-requests')
       .set('Authorization', `Bearer ${context.dashboardAccessToken}`)
-      .send({})
+      .send({
+        assetNetworkIds: [requestedAssetNetwork.id],
+      })
       .expect(201);
     const createdRequest = readApiObject<ProductionApprovalRequestResponse>(
       requestResponse.body as unknown,
@@ -284,6 +303,137 @@ describe('Production approval workflow (e2e)', () => {
     expect(profile.productionApproval.latestRequest?.status).toBe('CANCELLED');
   });
 
+  it('requires requested corridors before creating a production approval request', async () => {
+    const context = await createProductionReadyDashboardContext({
+      role: PartnerUserRole.OWNER,
+    });
+
+    await request(app.getHttpServer())
+      .post('/v1/partners/me/production-approval-requests')
+      .set('Authorization', `Bearer ${context.dashboardAccessToken}`)
+      .send({})
+      .expect(400);
+  });
+
+  it('supports requesting changes without granting production access', async () => {
+    const context = await createProductionReadyDashboardContext({
+      role: PartnerUserRole.OWNER,
+    });
+    const requestedAssetNetwork =
+      await createAssetNetworkFixture('approval-changes');
+
+    const requestResponse = await request(app.getHttpServer())
+      .post('/v1/partners/me/production-approval-requests')
+      .set('Authorization', `Bearer ${context.dashboardAccessToken}`)
+      .send({
+        assetNetworkIds: [requestedAssetNetwork.id],
+        requestNote: 'Review our launch setup.',
+      })
+      .expect(201);
+    const createdRequest = readApiObject<ProductionApprovalRequestResponse>(
+      requestResponse.body as unknown,
+    );
+
+    const reviewResponse = await request(app.getHttpServer())
+      .post(
+        `/v1/partners/production-approval-requests/${createdRequest.id}/review`,
+      )
+      .set('x-admin-token', adminApiToken)
+      .send({
+        decision: 'REQUEST_CHANGES',
+        reviewNote: 'Add production runbook details before approval.',
+      })
+      .expect(201);
+    const reviewedRequest = readApiObject<ProductionApprovalRequestResponse>(
+      reviewResponse.body as unknown,
+    );
+
+    expect(reviewedRequest.status).toBe('CHANGES_REQUESTED');
+
+    const profileResponse = await request(app.getHttpServer())
+      .get('/v1/partners/me')
+      .set('Authorization', `Bearer ${context.dashboardAccessToken}`)
+      .expect(200);
+    const profile = readApiObject<PartnerProfileResponse>(
+      profileResponse.body as unknown,
+    );
+
+    expect(profile.readiness.environment).not.toBe('PRODUCTION_APPROVED');
+    expect(profile.productionApproval.canRequest).toBe(true);
+    expect(profile.productionApproval.latestRequest?.status).toBe(
+      'CHANGES_REQUESTED',
+    );
+  });
+
+  it('blocks production operational API calls until a corridor is granted', async () => {
+    const context = await createProductionCredentialContext();
+
+    await request(app.getHttpServer())
+      .get('/v1/coverage/chains')
+      .set('Authorization', `Bearer ${context.productionCredentialSecret}`)
+      .expect(403);
+
+    const assetNetwork = await createAssetNetworkFixture('operational-gate');
+    await prismaClient.partnerProductionCorridor.create({
+      data: {
+        partnerId: context.partnerId,
+        assetNetworkId: assetNetwork.id,
+        status: PartnerProductionCorridorStatus.GRANTED,
+        note: 'Granted for operational gate test.',
+      },
+    });
+
+    await request(app.getHttpServer())
+      .get('/v1/coverage/chains')
+      .set('Authorization', `Bearer ${context.productionCredentialSecret}`)
+      .expect(200);
+  });
+
+  it('requires data contributors to prepare production destination coverage before approval', async () => {
+    const context = await createProductionReadyDashboardContext({
+      role: PartnerUserRole.OWNER,
+      dataContributor: true,
+    });
+    const requestedAssetNetwork = await createAssetNetworkFixture('data-setup');
+
+    await request(app.getHttpServer())
+      .post('/v1/partners/me/production-approval-requests')
+      .set('Authorization', `Bearer ${context.dashboardAccessToken}`)
+      .send({
+        assetNetworkIds: [requestedAssetNetwork.id],
+      })
+      .expect(400);
+
+    const recipient = await prismaClient.recipient.create({
+      data: {
+        partnerId: context.partnerId,
+        environment: PartnerEnvironment.PRODUCTION,
+        externalRecipientId: `prod-${createUniqueSuffix()}`,
+        displayName: 'Production Recipient',
+        status: RecipientStatus.ACTIVE,
+      },
+    });
+    await prismaClient.recipientDestination.create({
+      data: {
+        recipientId: recipient.id,
+        environment: PartnerEnvironment.PRODUCTION,
+        assetNetworkId: requestedAssetNetwork.id,
+        addressRaw: '0x71c7656ec7ab88b098defb751b7401b5f6d8976f',
+        addressNormalized: '0x71c7656ec7ab88b098defb751b7401b5f6d8976f',
+        status: DestinationStatus.PENDING,
+        effectiveFrom: new Date(),
+      },
+    });
+
+    await request(app.getHttpServer())
+      .post('/v1/partners/me/production-approval-requests')
+      .set('Authorization', `Bearer ${context.dashboardAccessToken}`)
+      .send({
+        assetNetworkIds: [requestedAssetNetwork.id],
+      })
+      .expect(201);
+  });
+
   it('rejects approval requests from API credentials and lower-privilege users', async () => {
     const ownerContext = await createProductionReadyDashboardContext({
       role: PartnerUserRole.OWNER,
@@ -308,9 +458,11 @@ describe('Production approval workflow (e2e)', () => {
 
   async function createProductionReadyDashboardContext(input: {
     role: PartnerUserRole;
+    dataContributor?: boolean;
   }): Promise<{
     dashboardAccessToken: string;
     apiCredentialSecret: string;
+    partnerId: string;
   }> {
     const partnerSlug = `phase27-${createUniqueSuffix()}`;
     const generatedCredential = generateApiCredential();
@@ -322,9 +474,15 @@ describe('Production approval workflow (e2e)', () => {
         displayName: `Phase 27 ${partnerSlug}`,
         partnerType: PartnerType.EXCHANGE,
         apiConsumerEnabled: true,
-        dataPartnerEnabled: false,
+        dataPartnerEnabled: input.dataContributor ?? false,
         webhooksEnabled: true,
         sandboxEnabled: true,
+        feedHealthStatus: input.dataContributor
+          ? PartnerFeedHealthStatus.HEALTHY
+          : PartnerFeedHealthStatus.UNKNOWN,
+        onboardingStage: input.dataContributor
+          ? PartnerOnboardingStage.LIVE_FEED_CONNECTED
+          : PartnerOnboardingStage.ACCOUNT_CREATED,
       },
     });
 
@@ -373,6 +531,10 @@ describe('Production approval workflow (e2e)', () => {
       },
     });
 
+    if (input.dataContributor) {
+      await createDataContributorReadinessArtifacts(partner.id);
+    }
+
     const loginResponse = await request(app.getHttpServer())
       .post('/v1/dashboard-auth/login')
       .send({
@@ -389,7 +551,97 @@ describe('Production approval workflow (e2e)', () => {
     return {
       dashboardAccessToken: login.accessToken,
       apiCredentialSecret: generatedCredential.secret,
+      partnerId: partner.id,
     };
+  }
+
+  async function createProductionCredentialContext(): Promise<{
+    partnerId: string;
+    productionCredentialSecret: string;
+  }> {
+    const partnerSlug = `phase27-production-${createUniqueSuffix()}`;
+    const generatedCredential = generateApiCredential();
+    const partner = await prismaClient.partner.create({
+      data: {
+        slug: partnerSlug,
+        displayName: `Phase 27 Production ${partnerSlug}`,
+        partnerType: PartnerType.EXCHANGE,
+        apiConsumerEnabled: true,
+        dataPartnerEnabled: false,
+        webhooksEnabled: true,
+        sandboxEnabled: true,
+        productionEnabled: true,
+        onboardingStage: PartnerOnboardingStage.PRODUCTION_APPROVED,
+      },
+    });
+
+    await prismaClient.partnerApiCredential.create({
+      data: {
+        partnerId: partner.id,
+        environment: PartnerEnvironment.PRODUCTION,
+        label: 'Phase 27 production credential',
+        keyPrefix: generatedCredential.keyPrefix,
+        secretHash: generatedCredential.secretHash,
+        scopes: ['resolution:read'],
+      },
+    });
+
+    return {
+      partnerId: partner.id,
+      productionCredentialSecret: generatedCredential.secret,
+    };
+  }
+
+  async function createDataContributorReadinessArtifacts(partnerId: string) {
+    const { publicKey } = generateKeyPairSync('ed25519');
+    const publicKeyPem = publicKey
+      .export({
+        format: 'pem',
+        type: 'spki',
+      })
+      .toString();
+    const signingKey = await prismaClient.partnerSigningKey.create({
+      data: {
+        partnerId,
+        keyId: `phase27-${createUniqueSuffix()}`,
+        algorithm: SigningKeyAlgorithm.ED25519,
+        publicKeyPem,
+        fingerprint: createHash('sha256').update(publicKeyPem).digest('hex'),
+        status: SigningKeyStatus.ACTIVE,
+        validFrom: new Date(Date.now() - 60_000),
+      },
+    });
+    const recipient = await prismaClient.recipient.create({
+      data: {
+        partnerId,
+        environment: PartnerEnvironment.SANDBOX,
+        externalRecipientId: `sandbox-${createUniqueSuffix()}`,
+        displayName: 'Sandbox Recipient',
+        status: RecipientStatus.ACTIVE,
+      },
+    });
+
+    await prismaClient.attestation.create({
+      data: {
+        partnerId,
+        environment: PartnerEnvironment.SANDBOX,
+        signingKeyId: signingKey.id,
+        attestationType: AttestationType.IDENTIFIER_BINDING,
+        recipientId: recipient.id,
+        recipientIdentifierSnapshot: `sandbox-${createUniqueSuffix()}`,
+        canonicalPayload: '{}',
+        payload: {},
+        payloadHash: createHash('sha256')
+          .update(`phase27-${createUniqueSuffix()}`)
+          .digest('hex'),
+        signature: 'phase27-signature',
+        sequenceNumber: BigInt(Date.now()),
+        issuedAt: new Date(Date.now() - 60_000),
+        effectiveFrom: new Date(Date.now() - 60_000),
+        verificationStatus: VerificationStatus.VERIFIED,
+        verifiedAt: new Date(Date.now() - 30_000),
+      },
+    });
   }
 
   async function createAssetNetworkFixture(suffix: string) {

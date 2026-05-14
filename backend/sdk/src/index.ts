@@ -1,14 +1,28 @@
 export {
   buildCanonicalAttestationInput,
+  createAttestationReplayHeaders,
+  createAttestationSubmissionDryRun,
   createSignedAttestation,
+  generateEd25519SigningKeyPair,
   hashAttestationPayload,
   serializeAttestationPayload,
   signAttestationPayload,
+  validateAttestationBatchRequest,
+  validateAttestationRequest,
+  verifyAttestationSignature,
 } from './attestations.js';
 export type {
+  AttestationBatchValidationResult,
+  AttestationReplayHeaders,
+  AttestationSubmissionDryRun,
+  AttestationValidationResult,
   CanonicalAttestationInput,
+  CreateAttestationDryRunOptions,
+  GeneratedAttestationSigningKey,
+  GenerateAttestationSigningKeyOptions,
   SignAttestationOptions,
   UnsignedAttestationRequest,
+  ValidateAttestationOptions,
 } from './attestations.js';
 export { VervetClient, assertAllowed } from './client.js';
 export {

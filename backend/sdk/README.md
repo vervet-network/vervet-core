@@ -51,6 +51,16 @@ Data partners can build the canonical attestation payload, sign it with their
 registered Ed25519 private key, and submit single records or batches. The
 client automatically adds `X-Request-Nonce` and `X-Request-Timestamp`.
 
+Generate the signing key pair first, then register the public key in Vervet:
+
+```bash
+vervet-attestation generate-key \
+  --key-id acme-key-2026-05 \
+  --private-key-out ./acme-ed25519-private.pem \
+  --public-key-out ./acme-ed25519-public.pem \
+  --output ./acme-vervet-key.json
+```
+
 ```ts
 import { VervetClient, createSignedAttestation } from '@vervet-network/sdk';
 
@@ -99,11 +109,27 @@ vervet-attestation sign \
   --private-key ./ed25519-private-key.pem \
   --output signed-attestation.json
 
+vervet-attestation validate \
+  --input signed-attestation.json \
+  --public-key ./ed25519-public-key.pem \
+  --require-signature
+
+vervet-attestation submit \
+  --input signed-attestation.json \
+  --dry-run \
+  --public-key ./ed25519-public-key.pem \
+  --base-url "$VERVET_API_URL"
+
 vervet-attestation submit \
   --input signed-attestation.json \
   --api-key "$VERVET_API_KEY" \
   --base-url "$VERVET_API_URL"
 ```
+
+`--dry-run` does not send a network request. It prints the endpoint, replay
+headers, canonical payload hash, local validation result, and body that would be
+submitted. Use a sandbox API credential for the actual submit step when testing
+partner onboarding.
 
 For encrypted submission or BYOK, sign using the plaintext
 `recipientIdentifier` and `address`, then submit the encrypted envelope fields

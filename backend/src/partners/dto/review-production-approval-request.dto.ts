@@ -9,8 +9,8 @@ import {
 } from 'class-validator';
 
 export class ReviewProductionApprovalRequestDto {
-  @IsIn(['APPROVED', 'REJECTED'])
-  decision!: 'APPROVED' | 'REJECTED';
+  @IsIn(['APPROVED', 'REJECTED', 'REQUEST_CHANGES'])
+  decision!: 'APPROVED' | 'REJECTED' | 'REQUEST_CHANGES';
 
   @IsOptional()
   @IsString()

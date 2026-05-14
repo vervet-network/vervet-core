@@ -1,0 +1,1 @@
+ALTER TYPE "ProductionApprovalRequestStatus" ADD VALUE IF NOT EXISTS 'CHANGES_REQUESTED';

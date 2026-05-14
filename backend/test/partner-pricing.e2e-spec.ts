@@ -2,8 +2,10 @@ import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { PrismaPg } from '@prisma/adapter-pg';
 import {
+  ChainFamily,
   PartnerEnvironment,
   PartnerOnboardingStage,
+  PartnerProductionCorridorStatus,
   PartnerPricingPlan,
   PartnerStatus,
   PartnerType,
@@ -13,6 +15,7 @@ import {
   ResolutionBatchInputFormat,
   ResolutionOutcome,
   RiskLevel,
+  TokenStandard,
 } from '@prisma/client';
 import { randomBytes } from 'node:crypto';
 import request from 'supertest';
@@ -261,6 +264,15 @@ describe('Partner pricing and plan usage API (e2e)', () => {
       },
     });
     createdPartnerIds.add(partner.id);
+    const assetNetwork = await createAssetNetworkFixture();
+    await prismaClient.partnerProductionCorridor.create({
+      data: {
+        partnerId: partner.id,
+        assetNetworkId: assetNetwork.id,
+        status: PartnerProductionCorridorStatus.GRANTED,
+        note: 'Granted for pricing policy tests.',
+      },
+    });
 
     const generatedCredential = generateApiCredential();
     await prismaClient.partnerApiCredential.create({
@@ -279,6 +291,37 @@ describe('Partner pricing and plan usage API (e2e)', () => {
       partnerId: partner.id,
       secret: generatedCredential.secret,
     };
+  }
+
+  async function createAssetNetworkFixture() {
+    const suffix = createUniqueSuffix();
+    const chain = await prismaClient.chain.create({
+      data: {
+        slug: `phase48-${suffix}`,
+        displayName: `Phase 48 ${suffix}`,
+        family: ChainFamily.EVM,
+        caip2: `eip155:${Math.floor(Math.random() * 10_000_000) + 480_000}`,
+      },
+    });
+    const asset = await prismaClient.asset.create({
+      data: {
+        code: `P48${suffix.slice(0, 8).toUpperCase()}`,
+        symbol: 'P48',
+        displayName: `Phase 48 ${suffix} Asset`,
+      },
+    });
+
+    return prismaClient.assetNetwork.create({
+      data: {
+        chainId: chain.id,
+        assetId: asset.id,
+        standard: TokenStandard.ERC20,
+        contractAddressRaw: `0x${Math.floor(Math.random() * 10 ** 15)
+          .toString(16)
+          .padStart(40, '0')}`,
+        contractAddressNormalized: `phase48-${suffix}`,
+      },
+    });
   }
 
   function buildResolutionRequest(

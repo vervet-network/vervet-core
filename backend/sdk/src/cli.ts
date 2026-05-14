@@ -2,13 +2,15 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import {
   VervetClient,
+  createAttestationSubmissionDryRun,
   createSignedAttestation,
+  generateEd25519SigningKeyPair,
   type CreateAttestationBatchRequest,
   type CreateAttestationRequest,
   type UnsignedAttestationRequest,
+  validateAttestationBatchRequest,
+  validateAttestationRequest,
 } from './index.js';
-
-type JsonRecord = Record<string, unknown>;
 
 async function main() {
   const [command, ...args] = process.argv.slice(2);
@@ -25,8 +27,35 @@ async function main() {
     return;
   }
 
+  if (command === 'generate-key') {
+    const generatedKey = await generateKey(flags);
+    await writeOutput(generatedKey, flags.output);
+    return;
+  }
+
+  if (command === 'validate') {
+    const validation = await validateInput(flags, {
+      requireSignature: Boolean(flags.requireSignature),
+    });
+    await writeOutput(validation, flags.output);
+
+    if (!validation.valid) {
+      process.exitCode = 1;
+    }
+
+    return;
+  }
+
   if (command === 'submit') {
     const input = await readJsonFile(readRequiredFlag(flags, 'input'));
+
+    if (flags.dryRun) {
+      const dryRun = await buildDryRun(input, flags);
+      await writeOutput(dryRun, flags.output);
+      process.exitCode = dryRun.validation.valid ? 0 : 1;
+      return;
+    }
+
     const client = new VervetClient({
       apiKey:
         readOptionalFlag(flags, 'apiKey') ?? process.env.VERVET_API_KEY ?? '',
@@ -37,9 +66,7 @@ async function main() {
     });
     const result = isBatchInput(input)
       ? await client.submitAttestationBatch(input)
-      : await client.submitAttestation(
-          input as unknown as CreateAttestationRequest,
-        );
+      : await client.submitAttestation(input as CreateAttestationRequest);
 
     await writeOutput(result, flags.output);
     return;
@@ -47,6 +74,14 @@ async function main() {
 
   if (command === 'sign-submit') {
     const signedPayload = await signInput(flags);
+
+    if (flags.dryRun) {
+      const dryRun = await buildDryRun(signedPayload, flags);
+      await writeOutput(dryRun, flags.output);
+      process.exitCode = dryRun.validation.valid ? 0 : 1;
+      return;
+    }
+
     const client = new VervetClient({
       apiKey:
         readOptionalFlag(flags, 'apiKey') ?? process.env.VERVET_API_KEY ?? '',
@@ -57,15 +92,43 @@ async function main() {
     });
     const result = isBatchInput(signedPayload)
       ? await client.submitAttestationBatch(signedPayload)
-      : await client.submitAttestation(
-          signedPayload as CreateAttestationRequest,
-        );
+      : await client.submitAttestation(signedPayload);
 
     await writeOutput(result, flags.output);
     return;
   }
 
   throw new Error(`Unknown command '${command}'.`);
+}
+
+async function generateKey(flags: Record<string, string | boolean>) {
+  const generatedKey = generateEd25519SigningKeyPair({
+    keyId: readOptionalFlag(flags, 'keyId'),
+  });
+  const privateKeyOut = readOptionalFlag(flags, 'privateKeyOut');
+  const publicKeyOut = readOptionalFlag(flags, 'publicKeyOut');
+
+  if (privateKeyOut) {
+    await writeFile(privateKeyOut, generatedKey.privateKeyPem, {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  }
+
+  if (publicKeyOut) {
+    await writeFile(publicKeyOut, generatedKey.publicKeyPem, 'utf8');
+  }
+
+  return {
+    algorithm: generatedKey.algorithm,
+    createdAt: generatedKey.createdAt,
+    keyId: generatedKey.keyId,
+    privateKeyPath: privateKeyOut ?? null,
+    privateKeyPem: privateKeyOut ? undefined : generatedKey.privateKeyPem,
+    publicKeyFingerprint: generatedKey.publicKeyFingerprint,
+    publicKeyPath: publicKeyOut ?? null,
+    publicKeyPem: publicKeyOut ? undefined : generatedKey.publicKeyPem,
+  };
 }
 
 async function signInput(flags: Record<string, string | boolean>) {
@@ -95,6 +158,50 @@ async function signInput(flags: Record<string, string | boolean>) {
   return createSignedAttestation(input as UnsignedAttestationRequest, {
     privateKeyPem,
   });
+}
+
+async function validateInput(
+  flags: Record<string, string | boolean>,
+  options: { requireSignature: boolean },
+) {
+  const input = await readJsonFile(readRequiredFlag(flags, 'input'));
+  const publicKeyPem = await readPublicKey(flags);
+  const validationOptions = {
+    publicKeyPem,
+    requireSignature: options.requireSignature,
+  };
+
+  return isBatchInput(input)
+    ? validateAttestationBatchRequest(input, validationOptions)
+    : validateAttestationRequest(input, validationOptions);
+}
+
+async function buildDryRun(
+  input: unknown,
+  flags: Record<string, string | boolean>,
+) {
+  const publicKeyPem = await readPublicKey(flags);
+
+  return createAttestationSubmissionDryRun(
+    input as CreateAttestationBatchRequest | CreateAttestationRequest,
+    {
+      baseUrl:
+        readOptionalFlag(flags, 'baseUrl') ??
+        process.env.VERVET_API_URL ??
+        'http://localhost:3000',
+      publicKeyPem,
+    },
+  );
+}
+
+async function readPublicKey(flags: Record<string, string | boolean>) {
+  const publicKeyPath = readOptionalFlag(flags, 'publicKey');
+
+  return (
+    readOptionalFlag(flags, 'publicKeyPem') ??
+    (publicKeyPath ? await readTextFile(publicKeyPath) : undefined) ??
+    process.env.VERVET_ATTESTATION_PUBLIC_KEY_PEM
+  );
 }
 
 function parseFlags(args: string[]) {
@@ -150,8 +257,8 @@ function readOptionalFlag(
   return typeof value === 'string' ? value : undefined;
 }
 
-async function readJsonFile(path: string): Promise<JsonRecord> {
-  return JSON.parse(await readTextFile(path)) as JsonRecord;
+async function readJsonFile(path: string): Promise<unknown> {
+  return JSON.parse(await readTextFile(path)) as unknown;
 }
 
 async function readTextFile(path: string): Promise<string> {
@@ -195,14 +302,19 @@ function printUsage() {
   process.stdout.write(`Vervet attestation CLI
 
 Usage:
+  vervet-attestation generate-key --key-id primary --private-key-out key.pem --public-key-out key.pub.pem
   vervet-attestation sign --input unsigned.json --private-key key.pem --output signed.json
+  vervet-attestation validate --input signed.json --public-key key.pub.pem --require-signature
   vervet-attestation submit --input signed.json --api-key <secret> --base-url <url>
+  vervet-attestation submit --input signed.json --dry-run --public-key key.pub.pem
   vervet-attestation sign-submit --input unsigned.json --private-key key.pem --api-key <secret>
+  vervet-attestation sign-submit --input unsigned.json --private-key key.pem --dry-run
 
 Environment fallbacks:
   VERVET_API_KEY
   VERVET_API_URL
   VERVET_ATTESTATION_PRIVATE_KEY_PEM
+  VERVET_ATTESTATION_PUBLIC_KEY_PEM
 `);
 }
 
