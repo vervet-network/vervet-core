@@ -118,6 +118,22 @@ export type BatchAttestationResult =
       };
     };
 
+export type AttestationPreviewResult =
+  | {
+      status: 'VALID';
+      sequenceNumber: string;
+      payloadHash: string;
+    }
+  | {
+      status: 'FAILED';
+      sequenceNumber: string;
+      payloadHash: string | null;
+      error: {
+        statusCode: number;
+        message: string;
+      };
+    };
+
 @Injectable()
 export class AttestationsService {
   constructor(
@@ -240,6 +256,78 @@ export class AttestationsService {
       failed,
       results,
     };
+  }
+
+  async previewAttestation(
+    createAttestationDto: CreateAttestationDto,
+    authenticatedPartner: AuthenticatedPartner,
+  ): Promise<AttestationPreviewResult> {
+    try {
+      const loadEncryptedSubmissionPolicy =
+        this.createEncryptedSubmissionPolicyLoader(
+          authenticatedPartner.partnerId,
+        );
+      const resolvedCreateAttestationDto =
+        await this.resolveSensitiveAttestationFields(
+          createAttestationDto,
+          loadEncryptedSubmissionPolicy,
+        );
+      const normalizedFields = this.normalizeAttestationFields(
+        resolvedCreateAttestationDto,
+      );
+
+      if (normalizedFields.partnerSlug !== authenticatedPartner.partnerSlug) {
+        throw new ForbiddenException(
+          'Authenticated partner does not match the attestation partner slug.',
+        );
+      }
+
+      const signingKey = await this.partnersService.getActiveSigningKey(
+        authenticatedPartner.partnerId,
+        createAttestationDto.keyId,
+      );
+
+      if (signingKey.algorithm !== createAttestationDto.algorithm) {
+        throw new BadRequestException(
+          `Signing key '${createAttestationDto.keyId}' does not match algorithm '${createAttestationDto.algorithm}'.`,
+        );
+      }
+
+      const signatureIsValid = verifyAttestationSignature(
+        resolvedCreateAttestationDto.algorithm,
+        signingKey.publicKeyPem,
+        normalizedFields.canonicalPayload,
+        resolvedCreateAttestationDto.signature,
+      );
+
+      if (!signatureIsValid) {
+        throw new UnauthorizedException(
+          'Attestation signature verification failed.',
+        );
+      }
+
+      this.parseAttestationTiming(resolvedCreateAttestationDto);
+      await this.prismaService.$transaction((transaction) =>
+        this.resolveAttestationCorridor(
+          transaction,
+          resolvedCreateAttestationDto,
+          normalizedFields,
+        ),
+      );
+
+      return {
+        status: 'VALID',
+        sequenceNumber: resolvedCreateAttestationDto.sequenceNumber.toString(),
+        payloadHash: normalizedFields.payloadHash,
+      };
+    } catch (error: unknown) {
+      return {
+        status: 'FAILED',
+        sequenceNumber: this.extractPreviewSequenceNumber(createAttestationDto),
+        payloadHash: null,
+        error: this.serializeBatchError(error),
+      };
+    }
   }
 
   private async createAttestationRecord(
@@ -587,6 +675,19 @@ export class AttestationsService {
       statusCode: 500,
       message: this.stringifyError(error),
     };
+  }
+
+  private extractPreviewSequenceNumber(
+    createAttestationDto: CreateAttestationDto,
+  ): string {
+    if (
+      typeof createAttestationDto.sequenceNumber === 'number' &&
+      Number.isFinite(createAttestationDto.sequenceNumber)
+    ) {
+      return createAttestationDto.sequenceNumber.toString();
+    }
+
+    return '';
   }
 
   private normalizeAttestationFields(

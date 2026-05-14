@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import {
   VervetClient,
   createAttestationSubmissionDryRun,
@@ -30,6 +31,12 @@ async function main() {
   if (command === 'generate-key') {
     const generatedKey = await generateKey(flags);
     await writeOutput(generatedKey, flags.output);
+    return;
+  }
+
+  if (command === 'generate-sandbox-key') {
+    const sandboxBundle = await generateSandboxKeyBundle(flags);
+    await writeOutput(sandboxBundle, flags.output);
     return;
   }
 
@@ -131,6 +138,101 @@ async function generateKey(flags: Record<string, string | boolean>) {
   };
 }
 
+async function generateSandboxKeyBundle(
+  flags: Record<string, string | boolean>,
+) {
+  const partnerSlug = readRequiredFlag(flags, 'partnerSlug');
+  const keyId = readOptionalFlag(flags, 'keyId') ?? createSandboxKeyId();
+  const outputDir =
+    readOptionalFlag(flags, 'outputDir') ?? './vervet-sandbox-attestation';
+  const generatedKey = generateEd25519SigningKeyPair({
+    keyId,
+  });
+  const privateKeyPath = join(outputDir, `${keyId}.private.pem`);
+  const publicKeyPath = join(outputDir, `${keyId}.public.pem`);
+  const registerPayloadPath = join(outputDir, 'register-signing-key.json');
+  const unsignedAttestationPath = join(outputDir, 'unsigned-attestation.json');
+  const signedAttestationPath = join(outputDir, 'signed-attestation.json');
+  const importPayloadPath = join(outputDir, 'import-attestations.json');
+  const readmePath = join(outputDir, 'README.md');
+  const issuedAt = new Date().toISOString();
+  const unsignedAttestation = buildSandboxUnsignedAttestation({
+    issuedAt,
+    keyId,
+    partnerSlug,
+  });
+  const signedAttestation = createSignedAttestation(unsignedAttestation, {
+    privateKeyPem: generatedKey.privateKeyPem,
+  });
+  const registerPayload = {
+    keyId,
+    algorithm: generatedKey.algorithm,
+    publicKeyPem: generatedKey.publicKeyPem,
+    validFrom: issuedAt,
+  };
+  const importPayload = {
+    attestations: [signedAttestation],
+  };
+
+  await mkdir(outputDir, {
+    recursive: true,
+  });
+  await writeFile(privateKeyPath, generatedKey.privateKeyPem, {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
+  await writeFile(publicKeyPath, generatedKey.publicKeyPem, 'utf8');
+  await writeFile(
+    registerPayloadPath,
+    `${JSON.stringify(registerPayload, null, 2)}\n`,
+    'utf8',
+  );
+  await writeFile(
+    unsignedAttestationPath,
+    `${JSON.stringify(unsignedAttestation, null, 2)}\n`,
+    'utf8',
+  );
+  await writeFile(
+    signedAttestationPath,
+    `${JSON.stringify(signedAttestation, null, 2)}\n`,
+    'utf8',
+  );
+  await writeFile(
+    importPayloadPath,
+    `${JSON.stringify(importPayload, null, 2)}\n`,
+    'utf8',
+  );
+  await writeFile(
+    readmePath,
+    buildSandboxBundleReadme({
+      importPayloadPath,
+      keyId,
+      partnerSlug,
+      privateKeyPath,
+      publicKeyPath,
+      registerPayloadPath,
+      signedAttestationPath,
+      unsignedAttestationPath,
+    }),
+    'utf8',
+  );
+
+  return {
+    algorithm: generatedKey.algorithm,
+    createdAt: generatedKey.createdAt,
+    importPayloadPath,
+    keyId,
+    partnerSlug,
+    privateKeyPath,
+    publicKeyFingerprint: generatedKey.publicKeyFingerprint,
+    publicKeyPath,
+    readmePath,
+    registerPayloadPath,
+    signedAttestationPath,
+    unsignedAttestationPath,
+  };
+}
+
 async function signInput(flags: Record<string, string | boolean>) {
   const input = await readJsonFile(readRequiredFlag(flags, 'input'));
   const privateKeyPath = readOptionalFlag(flags, 'privateKey');
@@ -158,6 +260,92 @@ async function signInput(flags: Record<string, string | boolean>) {
   return createSignedAttestation(input as UnsignedAttestationRequest, {
     privateKeyPem,
   });
+}
+
+function buildSandboxUnsignedAttestation(params: {
+  issuedAt: string;
+  keyId: string;
+  partnerSlug: string;
+}): UnsignedAttestationRequest {
+  return {
+    partnerSlug: params.partnerSlug,
+    keyId: params.keyId,
+    attestationType: 'DESTINATION_ASSIGNMENT',
+    sequenceNumber: 1001,
+    recipientExternalId: 'sandbox-merchant-001',
+    recipientDisplayName: 'Sandbox Merchant',
+    recipientIdentifier: `sandbox-merchant@${params.partnerSlug}`,
+    identifierKind: 'PARTNER_HANDLE',
+    chain: 'base',
+    assetCode: 'usdc',
+    assetSymbol: 'USDC',
+    tokenStandard: 'ERC20',
+    contractAddress: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+    decimals: 6,
+    address: '0x1111111111111111111111111111111111111111',
+    memo: '',
+    issuedAt: params.issuedAt,
+    effectiveFrom: params.issuedAt,
+    expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+  };
+}
+
+function buildSandboxBundleReadme(input: {
+  importPayloadPath: string;
+  keyId: string;
+  partnerSlug: string;
+  privateKeyPath: string;
+  publicKeyPath: string;
+  registerPayloadPath: string;
+  signedAttestationPath: string;
+  unsignedAttestationPath: string;
+}) {
+  return `# Vervet Sandbox Attestation Bundle
+
+Partner: ${input.partnerSlug}
+Key id: ${input.keyId}
+
+Register the public key in Vervet using:
+
+${input.registerPayloadPath}
+
+The private key is local-only:
+
+${input.privateKeyPath}
+
+Sign again after editing the unsigned sample:
+
+\`\`\`bash
+vervet-attestation sign \\
+  --input ${input.unsignedAttestationPath} \\
+  --private-key ${input.privateKeyPath} \\
+  --output ${input.signedAttestationPath}
+\`\`\`
+
+Validate locally:
+
+\`\`\`bash
+vervet-attestation validate \\
+  --input ${input.signedAttestationPath} \\
+  --public-key ${input.publicKeyPath} \\
+  --require-signature
+\`\`\`
+
+Paste this file into the Vervet dashboard attestation import page:
+
+${input.importPayloadPath}
+`;
+}
+
+function createSandboxKeyId(): string {
+  const timestamp = new Date()
+    .toISOString()
+    .slice(0, 19)
+    .replace('T', '-')
+    .replaceAll('-', '')
+    .replaceAll(':', '');
+
+  return `sandbox-ed25519-${timestamp}`;
 }
 
 async function validateInput(
@@ -303,6 +491,7 @@ function printUsage() {
 
 Usage:
   vervet-attestation generate-key --key-id primary --private-key-out key.pem --public-key-out key.pub.pem
+  vervet-attestation generate-sandbox-key --partner-slug acme-pay --output-dir ./vervet-sandbox
   vervet-attestation sign --input unsigned.json --private-key key.pem --output signed.json
   vervet-attestation validate --input signed.json --public-key key.pub.pem --require-signature
   vervet-attestation submit --input signed.json --api-key <secret> --base-url <url>

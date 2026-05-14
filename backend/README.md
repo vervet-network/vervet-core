@@ -256,6 +256,36 @@ Each record is processed independently and the response separates accepted,
 duplicate, and failed rows so data partners can retry only corrected records
 with a new request nonce.
 
+### Data partner import jobs
+
+Full attestation partners can preview and submit signed CSV/JSON imports through
+durable import jobs:
+
+```http
+POST /v1/data-imports/preview
+GET /v1/data-imports
+GET /v1/data-imports/:importJobId
+POST /v1/data-imports/:importJobId/submit
+```
+
+The preview step validates row shape, registered public key, attestation
+signature, timing, and corridor support without materializing recipients or
+destinations. Submit reuses the signed batch attestation ingestion path and
+stores row-level accepted, duplicate, and failed outcomes. Stored import row
+payloads are sealed at rest.
+
+Generate a local sandbox bundle without giving Vervet the private key:
+
+```bash
+vervet-attestation generate-sandbox-key \
+  --partner-slug <partner-slug> \
+  --output-dir ./vervet-sandbox-attestation
+```
+
+Register `register-signing-key.json` in Vervet, then paste
+`import-attestations.json` into the dashboard import page. The private key stays
+in the partner environment.
+
 ### Resolution lookup hardening
 
 Resolution routes require a credential with `resolution:read`.

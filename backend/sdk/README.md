@@ -61,6 +61,21 @@ vervet-attestation generate-key \
   --output ./acme-vervet-key.json
 ```
 
+For sandbox onboarding, generate a complete local bundle instead. It writes the
+private key to disk, creates a public-key registration payload, and creates a
+signed sample import file you can paste into the dashboard import page:
+
+```bash
+vervet-attestation generate-sandbox-key \
+  --partner-slug acme-pay \
+  --output-dir ./vervet-sandbox-attestation
+```
+
+The private key remains local. Register
+`./vervet-sandbox-attestation/register-signing-key.json` in Vervet, then paste
+`./vervet-sandbox-attestation/import-attestations.json` into the attestation
+import page.
+
 ```ts
 import { VervetClient, createSignedAttestation } from '@vervet-network/sdk';
 

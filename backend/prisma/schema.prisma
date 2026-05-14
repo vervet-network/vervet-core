@@ -178,6 +178,26 @@ enum ResolutionBatchInputFormat {
   JSON
 }
 
+enum DataPartnerImportFormat {
+  CSV
+  JSON
+}
+
+enum DataPartnerImportStatus {
+  PREVIEWED
+  PROCESSING
+  COMPLETED
+  COMPLETED_WITH_ERRORS
+  FAILED
+}
+
+enum DataPartnerImportRowStatus {
+  VALID
+  ACCEPTED
+  DUPLICATE
+  FAILED
+}
+
 enum ResolutionOutcome {
   RESOLVED
   NO_MATCH
@@ -287,6 +307,7 @@ model Partner {
   scopedAuditLogs               AuditLog[]                         @relation("AuditSubjectPartner")
   auditExportJobs               AuditExportJob[]
   circleIntegrationEvents       CircleIntegrationEvent[]           @relation("CircleIntegrationEventPartner")
+  dataImportJobs                DataPartnerImportJob[]
 }
 
 model PartnerApiCredential {
@@ -327,6 +348,7 @@ model PartnerUser {
   productionApprovalRequests PartnerProductionApprovalRequest[] @relation("ProductionApprovalRequestedBy")
   auditExportJobs            AuditExportJob[]                   @relation("AuditExportRequestedBy")
   resolutionBatchRuns        ResolutionBatchRun[]               @relation("ResolutionBatchRequestedBy")
+  dataImportJobs             DataPartnerImportJob[]             @relation("DataImportCreatedBy")
 
   @@index([partnerId, status])
 }
@@ -664,6 +686,49 @@ model Attestation {
   @@index([addressNormalizedBlindIndex], map: "Attestation_address_blind_idx")
   @@index([partnerId, attestationType, issuedAt])
   @@index([partnerId, environment, attestationType, issuedAt])
+}
+
+model DataPartnerImportJob {
+  id               String                  @id @default(cuid())
+  partnerId        String
+  environment      PartnerEnvironment      @default(SANDBOX)
+  createdByUserId  String?
+  format           DataPartnerImportFormat
+  status           DataPartnerImportStatus @default(PREVIEWED)
+  originalFilename String?
+  summary          Json?
+  submittedAt      DateTime?
+  completedAt      DateTime?
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+  partner          Partner                 @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+  createdByUser    PartnerUser?            @relation("DataImportCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  rows             DataPartnerImportRow[]
+
+  @@index([partnerId, environment, createdAt])
+  @@index([partnerId, status, createdAt])
+}
+
+model DataPartnerImportRow {
+  id                 String                     @id @default(cuid())
+  jobId              String
+  rowIndex           Int
+  status             DataPartnerImportRowStatus
+  sequenceNumber     String?
+  payloadHash        String?
+  attestationId      String?
+  verificationStatus VerificationStatus?
+  errorStatusCode    Int?
+  errorMessage       String?                    @db.Text
+  payload            Json?
+  payloadCiphertext  String?                    @db.Text
+  createdAt          DateTime                   @default(now())
+  updatedAt          DateTime                   @updatedAt
+  job                DataPartnerImportJob       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, rowIndex])
+  @@index([jobId, status])
+  @@index([payloadHash])
 }
 
 model ResolutionRequest {

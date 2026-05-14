@@ -7,6 +7,7 @@ import { AttestationsModule } from './attestations/attestations.module';
 import { validateEnvironment } from './config/environment';
 import { CoverageModule } from './coverage-discovery/coverage-discovery.module';
 import { DataFeedHealthModule } from './data-feed-health/data-feed-health.module';
+import { DataImportsModule } from './data-imports/data-imports.module';
 import { HealthModule } from './health/health.module';
 import { IntegrationsModule } from './integrations/integrations.module';
 import { OverviewModule } from './overview/overview.module';
@@ -36,6 +37,7 @@ import { WebhooksModule } from './webhooks/webhooks.module';
     HealthModule,
     IntegrationsModule,
     DataFeedHealthModule,
+    DataImportsModule,
     OverviewModule,
     OperationsModule,
     PaymentIntentsModule,

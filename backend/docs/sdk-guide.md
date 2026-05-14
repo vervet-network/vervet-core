@@ -76,6 +76,26 @@ SDK canonicalizes the same fields the backend verifies: partner slug, key id,
 attestation type, sequence number, recipient identifier, chain, asset,
 destination address, memo, and validity window.
 
+For sandbox onboarding, generate a complete bundle:
+
+```bash
+vervet-attestation generate-sandbox-key \
+  --partner-slug acme-pay \
+  --output-dir ./vervet-sandbox-attestation
+```
+
+This writes:
+
+- `register-signing-key.json`: copy into the Vervet Signing Keys form
+- `import-attestations.json`: paste into the Vervet attestation import page
+- `sandbox-ed25519-*.private.pem`: keep local, never upload to Vervet
+- `sandbox-ed25519-*.public.pem`: the public key Vervet verifies against
+- signed and unsigned sample attestation files
+
+For production keys, generate and store the private key inside the partner's
+backend, signing service, HSM, or secret manager. Vervet should only receive the
+public key and signed attestation rows.
+
 ```bash
 vervet-attestation generate-key \
   --key-id acme-key-2026-05 \
