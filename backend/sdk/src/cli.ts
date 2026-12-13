@@ -5,9 +5,10 @@ import {
   VervetClient,
   createAttestationSubmissionDryRun,
   createSignedAttestation,
-  generateEd25519SigningKeyPair,
+  generateSigningKeyPair,
   type CreateAttestationBatchRequest,
   type CreateAttestationRequest,
+  type SupportedSigningKeyAlgorithm,
   type UnsignedAttestationRequest,
   validateAttestationBatchRequest,
   validateAttestationRequest,
@@ -109,7 +110,12 @@ async function main() {
 }
 
 async function generateKey(flags: Record<string, string | boolean>) {
-  const generatedKey = generateEd25519SigningKeyPair({
+  const algorithm = parseSigningAlgorithmFlag(
+    readOptionalFlag(flags, 'algorithm'),
+    'ED25519',
+  );
+  const generatedKey = generateSigningKeyPair({
+    algorithm,
     keyId: readOptionalFlag(flags, 'keyId'),
   });
   const privateKeyOut = readOptionalFlag(flags, 'privateKeyOut');
@@ -142,10 +148,16 @@ async function generateSandboxKeyBundle(
   flags: Record<string, string | boolean>,
 ) {
   const partnerSlug = readRequiredFlag(flags, 'partnerSlug');
-  const keyId = readOptionalFlag(flags, 'keyId') ?? createSandboxKeyId();
+  const algorithm = parseSigningAlgorithmFlag(
+    readOptionalFlag(flags, 'algorithm'),
+    'ED25519',
+  );
+  const keyId =
+    readOptionalFlag(flags, 'keyId') ?? createSandboxKeyId(algorithm);
   const outputDir =
     readOptionalFlag(flags, 'outputDir') ?? './vervet-sandbox-attestation';
-  const generatedKey = generateEd25519SigningKeyPair({
+  const generatedKey = generateSigningKeyPair({
+    algorithm,
     keyId,
   });
   const privateKeyPath = join(outputDir, `${keyId}.private.pem`);
@@ -157,11 +169,13 @@ async function generateSandboxKeyBundle(
   const readmePath = join(outputDir, 'README.md');
   const issuedAt = new Date().toISOString();
   const unsignedAttestation = buildSandboxUnsignedAttestation({
+    algorithm: generatedKey.algorithm,
     issuedAt,
     keyId,
     partnerSlug,
   });
   const signedAttestation = createSignedAttestation(unsignedAttestation, {
+    algorithm: generatedKey.algorithm,
     privateKeyPem: generatedKey.privateKeyPem,
   });
   const registerPayload = {
@@ -263,6 +277,7 @@ async function signInput(flags: Record<string, string | boolean>) {
 }
 
 function buildSandboxUnsignedAttestation(params: {
+  algorithm: SupportedSigningKeyAlgorithm;
   issuedAt: string;
   keyId: string;
   partnerSlug: string;
@@ -270,6 +285,7 @@ function buildSandboxUnsignedAttestation(params: {
   return {
     partnerSlug: params.partnerSlug,
     keyId: params.keyId,
+    algorithm: params.algorithm,
     attestationType: 'DESTINATION_ASSIGNMENT',
     sequenceNumber: 1001,
     recipientExternalId: 'sandbox-merchant-001',
@@ -337,15 +353,39 @@ ${input.importPayloadPath}
 `;
 }
 
-function createSandboxKeyId(): string {
+function createSandboxKeyId(algorithm: SupportedSigningKeyAlgorithm): string {
   const timestamp = new Date()
     .toISOString()
     .slice(0, 19)
     .replace('T', '-')
     .replaceAll('-', '')
     .replaceAll(':', '');
+  const slug = algorithm.toLowerCase().replaceAll('_', '-');
 
-  return `sandbox-ed25519-${timestamp}`;
+  return `sandbox-${slug}-${timestamp}`;
+}
+
+function parseSigningAlgorithmFlag(
+  value: string | undefined,
+  defaultAlgorithm: SupportedSigningKeyAlgorithm,
+): SupportedSigningKeyAlgorithm {
+  if (!value) {
+    return defaultAlgorithm;
+  }
+
+  const normalized = value.trim().toUpperCase().replaceAll('-', '_');
+
+  if (
+    normalized === 'ED25519' ||
+    normalized === 'ML_DSA_65' ||
+    normalized === 'ED25519_ML_DSA_65'
+  ) {
+    return normalized;
+  }
+
+  throw new Error(
+    `Unsupported --algorithm '${value}'. Supported values: ED25519, ML_DSA_65, ED25519_ML_DSA_65.`,
+  );
 }
 
 async function validateInput(
@@ -490,8 +530,8 @@ function printUsage() {
   process.stdout.write(`Vervet attestation CLI
 
 Usage:
-  vervet-attestation generate-key --key-id primary --private-key-out key.pem --public-key-out key.pub.pem
-  vervet-attestation generate-sandbox-key --partner-slug acme-pay --output-dir ./vervet-sandbox
+  vervet-attestation generate-key --algorithm ED25519_ML_DSA_65 --key-id primary --private-key-out key.pem --public-key-out key.pub.pem
+  vervet-attestation generate-sandbox-key --algorithm ED25519_ML_DSA_65 --partner-slug acme-pay --output-dir ./vervet-sandbox
   vervet-attestation sign --input unsigned.json --private-key key.pem --output signed.json
   vervet-attestation validate --input signed.json --public-key key.pub.pem --require-signature
   vervet-attestation submit --input signed.json --api-key <secret> --base-url <url>

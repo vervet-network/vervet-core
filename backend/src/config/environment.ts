@@ -1,9 +1,7 @@
 type NodeEnvironment = 'development' | 'test' | 'production';
 type PartnerDisclosureMode = 'MASKED_LABEL' | 'VERIFICATION_ONLY';
 type RawVerificationRetentionMode =
-  | 'NO_RETAIN'
-  | 'SHORT_RETENTION'
-  | 'STANDARD_RETENTION';
+  'NO_RETAIN' | 'SHORT_RETENTION' | 'STANDARD_RETENTION';
 
 export interface EnvironmentVariables {
   NODE_ENV: NodeEnvironment;
@@ -46,6 +44,8 @@ export interface EnvironmentVariables {
   DATA_ENCRYPTION_MASTER_SECRET: string;
   BLIND_INDEX_MASTER_SECRET: string;
   ENCRYPTED_SUBMISSION_MASTER_SECRET: string;
+  PQC_ENCRYPTION_KEY_ID: string;
+  PQC_ENCRYPTION_MASTER_SEED: string;
 }
 
 const allowedNodeEnvironments: readonly NodeEnvironment[] = [
@@ -247,6 +247,17 @@ export function validateEnvironment(
         config.DATA_ENCRYPTION_MASTER_SECRET ??
         config.WEBHOOK_SIGNING_MASTER_SECRET,
       'ENCRYPTED_SUBMISSION_MASTER_SECRET',
+    ),
+    PQC_ENCRYPTION_KEY_ID: parseRequiredString(
+      config.PQC_ENCRYPTION_KEY_ID ?? 'vervet-pqc-kem-v1',
+      'PQC_ENCRYPTION_KEY_ID',
+    ),
+    PQC_ENCRYPTION_MASTER_SEED: parseRequiredString(
+      config.PQC_ENCRYPTION_MASTER_SEED ??
+        config.ENCRYPTED_SUBMISSION_MASTER_SECRET ??
+        config.DATA_ENCRYPTION_MASTER_SECRET ??
+        config.WEBHOOK_SIGNING_MASTER_SECRET,
+      'PQC_ENCRYPTION_MASTER_SEED',
     ),
   };
 }

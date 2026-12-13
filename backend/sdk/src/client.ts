@@ -11,6 +11,7 @@ import type {
   CoverageDemandSignalsQuery,
   CreateAttestationBatchRequest,
   CreateAttestationRequest,
+  EncryptionPublicKeysResponse,
   EnforcementOptions,
   PaymentIntentVerificationRequest,
   PaymentIntentVerificationResponse,
@@ -108,6 +109,15 @@ export class VervetClient {
     return this.post<VerificationReceiptValidationResult>(
       '/v1/verification-receipts/verify',
       { receipt },
+      options,
+    );
+  }
+
+  getEncryptionPublicKeys(
+    options: RequestOptions = {},
+  ): Promise<EncryptionPublicKeysResponse> {
+    return this.get<EncryptionPublicKeysResponse>(
+      '/v1/encryption/public-keys',
       options,
     );
   }

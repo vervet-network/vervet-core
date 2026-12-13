@@ -86,6 +86,8 @@ enum SigningKeyAlgorithm {
   ED25519
   ES256K
   RSA_PSS_SHA256
+  ML_DSA_65
+  ED25519_ML_DSA_65
 }
 
 enum SigningKeyStatus {

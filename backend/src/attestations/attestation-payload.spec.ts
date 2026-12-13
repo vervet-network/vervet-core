@@ -6,6 +6,10 @@ import {
 } from '@prisma/client';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import {
+  generatePostQuantumSigningKeyPair,
+  signPostQuantumAttestation,
+} from '../common/security/post-quantum.util';
+import {
   buildCanonicalAttestationInput,
   hashAttestationPayload,
   serializeAttestationPayload,
@@ -67,5 +71,71 @@ describe('attestation payload', () => {
         signature,
       ),
     ).toBe(true);
+  });
+
+  it.each([
+    SigningKeyAlgorithm.ML_DSA_65,
+    SigningKeyAlgorithm.ED25519_ML_DSA_65,
+  ])('verifies %s post-quantum attestation signatures', (algorithm) => {
+    const keyPair = generatePostQuantumSigningKeyPair(algorithm);
+    const payload = serializeAttestationPayload(
+      buildCanonicalAttestationInput(
+        {
+          partnerSlug: 'bybit',
+          keyId: 'pqc-primary-key',
+          algorithm,
+          attestationType: AttestationType.DESTINATION_ASSIGNMENT,
+          sequenceNumber: 2,
+          recipientExternalId: 'user-456',
+          recipientDisplayName: 'Jane A.',
+          recipientIdentifier: 'jane@bybit',
+          identifierKind: IdentifierKind.PARTNER_HANDLE,
+          chain: 'base',
+          assetCode: 'usdc',
+          assetSymbol: 'USDC',
+          tokenStandard: TokenStandard.ERC20,
+          contractAddress: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+          decimals: 6,
+          address: '0x8ba1f109551bd432803012645ac136ddd64dba72',
+          memo: '',
+          issuedAt: '2026-03-11T00:00:00.000Z',
+          effectiveFrom: '2026-03-11T00:00:00.000Z',
+          expiresAt: '2026-06-11T00:00:00.000Z',
+          signature: '',
+        },
+        {
+          partnerSlug: 'bybit',
+          recipientIdentifier: 'jane@bybit',
+          chain: 'base',
+          assetCode: 'usdc',
+          assetSymbol: 'USDC',
+          contractAddress: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',
+          address: '0x8ba1f109551bd432803012645ac136ddd64dba72',
+          memo: '',
+        },
+      ),
+    );
+    const signature = signPostQuantumAttestation(
+      algorithm,
+      keyPair.privateKeyPem,
+      payload,
+    );
+
+    expect(
+      verifyAttestationSignature(
+        algorithm,
+        keyPair.publicKeyPem,
+        payload,
+        signature,
+      ),
+    ).toBe(true);
+    expect(
+      verifyAttestationSignature(
+        algorithm,
+        keyPair.publicKeyPem,
+        `${payload}!`,
+        signature,
+      ),
+    ).toBe(false);
   });
 });

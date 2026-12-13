@@ -23,6 +23,7 @@ import {
   Prisma,
   QueryType,
   RecipientStatus,
+  SigningKeyAlgorithm,
   SigningKeyStatus,
   VerificationStatus,
   WebhookStatus,
@@ -31,6 +32,10 @@ import { createHash, createPublicKey } from 'node:crypto';
 import type { AuthenticatedPartner } from '../auth/authenticated-partner.interface';
 import { AuditService } from '../audit/audit.service';
 import { NormalizationService } from '../common/normalization/normalization.service';
+import {
+  assertValidPostQuantumPublicKeyPem,
+  isPostQuantumSigningAlgorithm,
+} from '../common/security/post-quantum.util';
 import { EncryptedSubmissionKmsService } from '../common/security/encrypted-submission-kms.service';
 import { hashSecret, verifySecret } from '../common/security/secret-hash.util';
 import type { EnvironmentVariables } from '../config/environment';
@@ -112,10 +117,7 @@ const partnerSigningKeySelect = {
 } satisfies Prisma.PartnerSigningKeySelect;
 
 export type SandboxPromotionAction =
-  | 'CREATE'
-  | 'ALREADY_PRESENT'
-  | 'CONFLICT'
-  | 'BLOCKED';
+  'CREATE' | 'ALREADY_PRESENT' | 'CONFLICT' | 'BLOCKED';
 export type SandboxPromotionStatus = 'READY' | 'BLOCKED' | 'APPLIED';
 
 export interface SandboxPromotionItem {
@@ -3159,7 +3161,7 @@ export class PartnersService {
       throw new BadRequestException('Public key PEM is required.');
     }
 
-    this.assertValidPublicKey(publicKeyPem);
+    this.assertValidPublicKey(publicKeyPem, registerSigningKeyDto.algorithm);
 
     const validFrom = new Date(registerSigningKeyDto.validFrom);
     const validTo = registerSigningKeyDto.validTo
@@ -4861,7 +4863,21 @@ export class PartnersService {
     );
   }
 
-  private assertValidPublicKey(publicKeyPem: string): void {
+  private assertValidPublicKey(
+    publicKeyPem: string,
+    algorithm?: SigningKeyAlgorithm,
+  ): void {
+    if (algorithm && isPostQuantumSigningAlgorithm(algorithm)) {
+      try {
+        assertValidPostQuantumPublicKeyPem(algorithm, publicKeyPem);
+        return;
+      } catch {
+        throw new BadRequestException(
+          `Invalid ${algorithm} public key PEM supplied.`,
+        );
+      }
+    }
+
     try {
       createPublicKey(publicKeyPem);
     } catch {

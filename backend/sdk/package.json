@@ -22,8 +22,11 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
+  "dependencies": {
+    "@noble/post-quantum": "^0.8.0"
+  },
   "engines": {
-    "node": ">=18"
+    "node": ">=20.19.0"
   },
   "author": "Vervet Network",
   "license": "Apache-2.0",

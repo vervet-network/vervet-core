@@ -1,0 +1,3 @@
+-- AlterEnum
+ALTER TYPE "SigningKeyAlgorithm" ADD VALUE IF NOT EXISTS 'ML_DSA_65';
+ALTER TYPE "SigningKeyAlgorithm" ADD VALUE IF NOT EXISTS 'ED25519_ML_DSA_65';

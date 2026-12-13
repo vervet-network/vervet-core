@@ -5,6 +5,10 @@ import {
   type TokenStandard,
 } from '@prisma/client';
 import { createHash, createPublicKey, verify } from 'node:crypto';
+import {
+  isPostQuantumSigningAlgorithm,
+  verifyPostQuantumAttestationSignature,
+} from '../common/security/post-quantum.util';
 import { CreateAttestationDto } from './dto/create-attestation.dto';
 
 export interface CanonicalAttestationInput {
@@ -89,14 +93,27 @@ export function verifyAttestationSignature(
   payload: string,
   signature: string,
 ): boolean {
+  if (isPostQuantumSigningAlgorithm(algorithm)) {
+    return verifyPostQuantumAttestationSignature(
+      algorithm,
+      publicKeyPem,
+      payload,
+      signature,
+    );
+  }
+
   if (algorithm !== SigningKeyAlgorithm.ED25519) {
     return false;
   }
 
-  return verify(
-    null,
-    Buffer.from(payload, 'utf8'),
-    createPublicKey(publicKeyPem),
-    Buffer.from(signature, 'base64'),
-  );
+  try {
+    return verify(
+      null,
+      Buffer.from(payload, 'utf8'),
+      createPublicKey(publicKeyPem),
+      Buffer.from(signature, 'base64'),
+    );
+  } catch {
+    return false;
+  }
 }

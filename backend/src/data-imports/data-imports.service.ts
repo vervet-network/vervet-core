@@ -18,6 +18,10 @@ import {
 import type { AuthenticatedPartner } from '../auth/authenticated-partner.interface';
 import { AttestationsService } from '../attestations/attestations.service';
 import { CreateAttestationDto } from '../attestations/dto/create-attestation.dto';
+import {
+  SUPPORTED_ENCRYPTED_FIELD_ALGORITHMS,
+  type EncryptedFieldAlgorithm,
+} from '../common/security/encrypted-field.util';
 import type { EncryptedFieldDto } from '../common/security/encrypted-field.dto';
 import {
   openSealedString,
@@ -675,18 +679,23 @@ export class DataImportsService {
     }
     const alg = this.readRequiredString(value, 'alg');
 
-    if (alg !== 'AES-256-GCM') {
+    if (
+      !SUPPORTED_ENCRYPTED_FIELD_ALGORITHMS.includes(
+        alg as EncryptedFieldAlgorithm,
+      )
+    ) {
       throw new BadRequestException(`${fieldName}.alg is not supported.`);
     }
 
     return {
-      alg,
+      alg: alg as EncryptedFieldAlgorithm,
       keyId: this.readRequiredString(value, 'keyId'),
       iv: this.readRequiredString(value, 'iv'),
       ciphertext: this.readRequiredString(value, 'ciphertext'),
       authTag: this.readOptionalString(value, 'authTag'),
       aad: this.readOptionalString(value, 'aad'),
       blindIndex: this.readOptionalString(value, 'blindIndex'),
+      encapsulatedKey: this.readOptionalString(value, 'encapsulatedKey'),
       encryptedDataKey: this.readOptionalString(value, 'encryptedDataKey'),
       kmsEncryptionContext: this.readOptionalStringRecord(
         value,

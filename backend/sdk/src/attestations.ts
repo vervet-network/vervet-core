@@ -8,6 +8,7 @@ import {
   verify,
   type KeyObject,
 } from 'node:crypto';
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 import type {
   AttestationType,
   CreateAttestationBatchRequest,
@@ -49,12 +50,20 @@ export type UnsignedAttestationRequest = Omit<
   address: string;
 };
 
+export type SupportedSigningKeyAlgorithm =
+  | 'ED25519'
+  | 'ML_DSA_65'
+  | 'ED25519_ML_DSA_65';
+
 export interface SignAttestationOptions {
+  algorithm?: SupportedSigningKeyAlgorithm;
   privateKeyPem: string | KeyObject;
 }
 
-export interface GeneratedAttestationSigningKey {
-  algorithm: 'ED25519';
+export interface GeneratedAttestationSigningKey<
+  TAlgorithm extends SupportedSigningKeyAlgorithm = SupportedSigningKeyAlgorithm,
+> {
+  algorithm: TAlgorithm;
   createdAt: string;
   keyId: string;
   privateKeyPem: string;
@@ -63,6 +72,7 @@ export interface GeneratedAttestationSigningKey {
 }
 
 export interface GenerateAttestationSigningKeyOptions {
+  algorithm?: SupportedSigningKeyAlgorithm;
   createdAt?: Date;
   keyId?: string;
 }
@@ -78,6 +88,7 @@ export interface AttestationValidationResult {
 }
 
 export interface ValidateAttestationOptions {
+  algorithm?: SigningKeyAlgorithm;
   now?: Date;
   publicKeyPem?: string | KeyObject;
   requireSignature?: boolean;
@@ -182,14 +193,21 @@ export function createSignedAttestation(
   input: UnsignedAttestationRequest,
   options: SignAttestationOptions,
 ): CreateAttestationRequest {
+  const inferredAlgorithm =
+    input.algorithm ??
+    options.algorithm ??
+    inferAlgorithmFromPrivateKeyPem(options.privateKeyPem) ??
+    'ED25519';
   const attestation = {
     ...input,
-    algorithm: input.algorithm ?? 'ED25519',
+    algorithm: inferredAlgorithm,
     signature: '',
   } satisfies CreateAttestationRequest;
 
-  if (attestation.algorithm !== 'ED25519') {
-    throw new Error('The SDK attestation signer currently supports ED25519.');
+  if (!isSupportedSigningAlgorithm(attestation.algorithm)) {
+    throw new Error(
+      `Unsupported SDK attestation signing algorithm '${attestation.algorithm}'. Supported algorithms: ED25519, ML_DSA_65, ED25519_ML_DSA_65.`,
+    );
   }
 
   const canonicalPayload = serializeAttestationPayload(
@@ -198,13 +216,16 @@ export function createSignedAttestation(
 
   return {
     ...attestation,
-    signature: signAttestationPayload(canonicalPayload, options),
+    signature: signAttestationPayload(canonicalPayload, {
+      ...options,
+      algorithm: attestation.algorithm,
+    }),
   };
 }
 
 export function generateEd25519SigningKeyPair(
-  options: GenerateAttestationSigningKeyOptions = {},
-): GeneratedAttestationSigningKey {
+  options: Omit<GenerateAttestationSigningKeyOptions, 'algorithm'> = {},
+): GeneratedAttestationSigningKey<'ED25519'> {
   const createdAt = options.createdAt ?? new Date();
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const privateKeyPem = privateKey
@@ -223,11 +244,73 @@ export function generateEd25519SigningKeyPair(
   return {
     algorithm: 'ED25519',
     createdAt: createdAt.toISOString(),
-    keyId: options.keyId?.trim() || createDefaultKeyId(createdAt),
+    keyId: options.keyId?.trim() || createDefaultKeyId(createdAt, 'ED25519'),
     privateKeyPem,
     publicKeyFingerprint: createPublicKeyFingerprint(publicKeyPem),
     publicKeyPem,
   };
+}
+
+export function generateMlDsa65SigningKeyPair(
+  options: Omit<GenerateAttestationSigningKeyOptions, 'algorithm'> = {},
+): GeneratedAttestationSigningKey<'ML_DSA_65'> {
+  const createdAt = options.createdAt ?? new Date();
+  const { publicKey, secretKey } = ml_dsa65.keygen();
+  const publicKeyPem = encodePem(ML_DSA_65_PUBLIC_PEM_LABEL, publicKey);
+  const privateKeyPem = encodePem(ML_DSA_65_PRIVATE_PEM_LABEL, secretKey);
+
+  return {
+    algorithm: 'ML_DSA_65',
+    createdAt: createdAt.toISOString(),
+    keyId: options.keyId?.trim() || createDefaultKeyId(createdAt, 'ML_DSA_65'),
+    privateKeyPem,
+    publicKeyFingerprint: createPublicKeyFingerprint(publicKeyPem),
+    publicKeyPem,
+  };
+}
+
+export function generateHybridSigningKeyPair(
+  options: Omit<GenerateAttestationSigningKeyOptions, 'algorithm'> = {},
+): GeneratedAttestationSigningKey<'ED25519_ML_DSA_65'> {
+  const createdAt = options.createdAt ?? new Date();
+  const edPair = generateKeyPairSync('ed25519');
+  const edPublicRaw = extractEd25519RawPublicKey(
+    edPair.publicKey.export({ format: 'der', type: 'spki' }),
+  );
+  const edPrivateRaw = extractEd25519RawPrivateKey(
+    edPair.privateKey.export({ format: 'der', type: 'pkcs8' }),
+  );
+  const mlDsaPair = ml_dsa65.keygen();
+  const combinedPublic = Buffer.concat([edPublicRaw, mlDsaPair.publicKey]);
+  const combinedPrivate = Buffer.concat([edPrivateRaw, mlDsaPair.secretKey]);
+  const publicKeyPem = encodePem(HYBRID_PUBLIC_PEM_LABEL, combinedPublic);
+  const privateKeyPem = encodePem(HYBRID_PRIVATE_PEM_LABEL, combinedPrivate);
+
+  return {
+    algorithm: 'ED25519_ML_DSA_65',
+    createdAt: createdAt.toISOString(),
+    keyId:
+      options.keyId?.trim() ||
+      createDefaultKeyId(createdAt, 'ED25519_ML_DSA_65'),
+    privateKeyPem,
+    publicKeyFingerprint: createPublicKeyFingerprint(publicKeyPem),
+    publicKeyPem,
+  };
+}
+
+export function generateSigningKeyPair(
+  options: GenerateAttestationSigningKeyOptions = {},
+): GeneratedAttestationSigningKey {
+  const algorithm = options.algorithm ?? 'ED25519_ML_DSA_65';
+
+  switch (algorithm) {
+    case 'ED25519':
+      return generateEd25519SigningKeyPair(options);
+    case 'ML_DSA_65':
+      return generateMlDsa65SigningKeyPair(options);
+    case 'ED25519_ML_DSA_65':
+      return generateHybridSigningKeyPair(options);
+  }
 }
 
 export function buildCanonicalAttestationInput(
@@ -281,36 +364,189 @@ export function signAttestationPayload(
   canonicalPayload: string,
   options: SignAttestationOptions,
 ): string {
+  const algorithm =
+    options.algorithm ??
+    inferAlgorithmFromPrivateKeyPem(options.privateKeyPem) ??
+    'ED25519';
+  const payloadBytes = Buffer.from(canonicalPayload, 'utf8');
+
+  if (algorithm === 'ML_DSA_65') {
+    if (typeof options.privateKeyPem !== 'string') {
+      throw new Error('ML_DSA_65 signing requires a PEM-encoded private key.');
+    }
+
+    const secretKey = decodePem(
+      options.privateKeyPem,
+      ML_DSA_65_PRIVATE_PEM_LABEL,
+    );
+
+    if (secretKey.byteLength !== ML_DSA_65_SECRET_KEY_BYTES) {
+      throw new Error('Invalid ML-DSA-65 private key length.');
+    }
+
+    return Buffer.from(
+      ml_dsa65.sign(payloadBytes, secretKey, {
+        context: ML_DSA_65_CONTEXT,
+      }),
+    ).toString('base64');
+  }
+
+  if (algorithm === 'ED25519_ML_DSA_65') {
+    if (typeof options.privateKeyPem !== 'string') {
+      throw new Error(
+        'ED25519_ML_DSA_65 signing requires a PEM-encoded private key.',
+      );
+    }
+
+    const compositeSecret = decodePem(
+      options.privateKeyPem,
+      HYBRID_PRIVATE_PEM_LABEL,
+    );
+
+    if (compositeSecret.byteLength !== HYBRID_SECRET_KEY_BYTES) {
+      throw new Error('Invalid ED25519_ML_DSA_65 private key length.');
+    }
+
+    const edPrivateRaw = compositeSecret.subarray(
+      0,
+      ED25519_RAW_PRIVATE_KEY_BYTES,
+    );
+    const mlDsaSecretKey = compositeSecret.subarray(
+      ED25519_RAW_PRIVATE_KEY_BYTES,
+    );
+    const edPrivateKey = createPrivateKey({
+      key: Buffer.concat([ED25519_PKCS8_PREFIX, edPrivateRaw]),
+      format: 'der',
+      type: 'pkcs8',
+    });
+    const edMessage = Buffer.concat([
+      HYBRID_ED25519_DOMAIN_PREFIX,
+      payloadBytes,
+    ]);
+    const edSignature = sign(null, edMessage, edPrivateKey);
+    const mlDsaSignature = ml_dsa65.sign(payloadBytes, mlDsaSecretKey, {
+      context: HYBRID_ML_DSA_CONTEXT,
+    });
+
+    return Buffer.concat([edSignature, mlDsaSignature]).toString('base64');
+  }
+
   const privateKey =
     typeof options.privateKeyPem === 'string'
       ? createPrivateKey(options.privateKeyPem)
       : options.privateKeyPem;
 
-  return sign(null, Buffer.from(canonicalPayload, 'utf8'), privateKey).toString(
-    'base64',
-  );
+  return sign(null, payloadBytes, privateKey).toString('base64');
 }
 
 export function verifyAttestationSignature(
   canonicalPayload: string,
   signature: string,
-  options: Pick<ValidateAttestationOptions, 'publicKeyPem'>,
+  options: Pick<ValidateAttestationOptions, 'algorithm' | 'publicKeyPem'>,
 ): boolean {
   if (!options.publicKeyPem) {
     throw new Error('A public key is required to verify an attestation.');
   }
 
-  const publicKey =
-    typeof options.publicKeyPem === 'string'
-      ? createPublicKey(options.publicKeyPem)
-      : options.publicKeyPem;
+  const algorithm =
+    options.algorithm ??
+    inferAlgorithmFromPublicKeyPem(options.publicKeyPem) ??
+    'ED25519';
+  const payloadBytes = Buffer.from(canonicalPayload, 'utf8');
+  const signatureBytes = Buffer.from(signature, 'base64');
 
-  return verify(
-    null,
-    Buffer.from(canonicalPayload, 'utf8'),
-    publicKey,
-    Buffer.from(signature, 'base64'),
-  );
+  if (algorithm === 'ML_DSA_65') {
+    if (
+      typeof options.publicKeyPem !== 'string' ||
+      signatureBytes.byteLength !== ML_DSA_65_SIGNATURE_BYTES
+    ) {
+      return false;
+    }
+
+    try {
+      const publicKey = decodePem(
+        options.publicKeyPem,
+        ML_DSA_65_PUBLIC_PEM_LABEL,
+      );
+
+      if (publicKey.byteLength !== ML_DSA_65_PUBLIC_KEY_BYTES) {
+        return false;
+      }
+
+      return ml_dsa65.verify(signatureBytes, payloadBytes, publicKey, {
+        context: ML_DSA_65_CONTEXT,
+      });
+    } catch {
+      return false;
+    }
+  }
+
+  if (algorithm === 'ED25519_ML_DSA_65') {
+    if (
+      typeof options.publicKeyPem !== 'string' ||
+      signatureBytes.byteLength !== HYBRID_SIGNATURE_BYTES
+    ) {
+      return false;
+    }
+
+    try {
+      const compositePublic = decodePem(
+        options.publicKeyPem,
+        HYBRID_PUBLIC_PEM_LABEL,
+      );
+
+      if (compositePublic.byteLength !== HYBRID_PUBLIC_KEY_BYTES) {
+        return false;
+      }
+
+      const edPublicRaw = compositePublic.subarray(
+        0,
+        ED25519_RAW_PUBLIC_KEY_BYTES,
+      );
+      const mlDsaPublicKey = compositePublic.subarray(
+        ED25519_RAW_PUBLIC_KEY_BYTES,
+      );
+      const edSignature = signatureBytes.subarray(0, ED25519_SIGNATURE_BYTES);
+      const mlDsaSignature = signatureBytes.subarray(ED25519_SIGNATURE_BYTES);
+      const edPublicKey = createPublicKey({
+        key: Buffer.concat([ED25519_SPKI_PREFIX, edPublicRaw]),
+        format: 'der',
+        type: 'spki',
+      });
+      const edMessage = Buffer.concat([
+        HYBRID_ED25519_DOMAIN_PREFIX,
+        payloadBytes,
+      ]);
+      const edValid = verify(null, edMessage, edPublicKey, edSignature);
+      const mlDsaValid = ml_dsa65.verify(
+        mlDsaSignature,
+        payloadBytes,
+        mlDsaPublicKey,
+        {
+          context: HYBRID_ML_DSA_CONTEXT,
+        },
+      );
+
+      return edValid && mlDsaValid;
+    } catch {
+      return false;
+    }
+  }
+
+  if (algorithm !== 'ED25519') {
+    return false;
+  }
+
+  try {
+    const publicKey =
+      typeof options.publicKeyPem === 'string'
+        ? createPublicKey(options.publicKeyPem)
+        : options.publicKeyPem;
+
+    return verify(null, payloadBytes, publicKey, signatureBytes);
+  } catch {
+    return false;
+  }
 }
 
 export function validateAttestationRequest(
@@ -408,6 +644,7 @@ export function validateAttestationRequest(
         canonicalPayload,
         attestation.signature,
         {
+          algorithm: attestation.algorithm ?? options.algorithm,
           publicKeyPem: options.publicKeyPem,
         },
       );
@@ -558,7 +795,46 @@ const signingKeyAlgorithms = [
   'ED25519',
   'ES256K',
   'RSA_PSS_SHA256',
+  'ML_DSA_65',
+  'ED25519_ML_DSA_65',
 ] satisfies SigningKeyAlgorithm[];
+
+const ED25519_RAW_PUBLIC_KEY_BYTES = 32;
+const ED25519_RAW_PRIVATE_KEY_BYTES = 32;
+const ED25519_SIGNATURE_BYTES = 64;
+const ML_DSA_65_PUBLIC_KEY_BYTES = ml_dsa65.lengths.publicKey ?? 1952;
+const ML_DSA_65_SECRET_KEY_BYTES = ml_dsa65.lengths.secretKey ?? 4032;
+const ML_DSA_65_SIGNATURE_BYTES = ml_dsa65.lengths.signature ?? 3309;
+const HYBRID_PUBLIC_KEY_BYTES =
+  ED25519_RAW_PUBLIC_KEY_BYTES + ML_DSA_65_PUBLIC_KEY_BYTES;
+const HYBRID_SECRET_KEY_BYTES =
+  ED25519_RAW_PRIVATE_KEY_BYTES + ML_DSA_65_SECRET_KEY_BYTES;
+const HYBRID_SIGNATURE_BYTES =
+  ED25519_SIGNATURE_BYTES + ML_DSA_65_SIGNATURE_BYTES;
+
+const ED25519_SPKI_PREFIX = Buffer.from(
+  '302a300506032b6570032100',
+  'hex',
+);
+const ED25519_PKCS8_PREFIX = Buffer.from(
+  '302e020100300506032b657004220420',
+  'hex',
+);
+
+const ML_DSA_65_PUBLIC_PEM_LABEL = 'ML-DSA-65 PUBLIC KEY';
+const ML_DSA_65_PRIVATE_PEM_LABEL = 'ML-DSA-65 PRIVATE KEY';
+const HYBRID_PUBLIC_PEM_LABEL = 'ED25519-ML-DSA-65 PUBLIC KEY';
+const HYBRID_PRIVATE_PEM_LABEL = 'ED25519-ML-DSA-65 PRIVATE KEY';
+
+const ML_DSA_65_CONTEXT = Buffer.from('vervet:attestation:ml-dsa-65:v1', 'utf8');
+const HYBRID_ML_DSA_CONTEXT = Buffer.from(
+  'vervet:attestation:ed25519-ml-dsa-65:v1',
+  'utf8',
+);
+const HYBRID_ED25519_DOMAIN_PREFIX = Buffer.from(
+  'vervet:attestation:ed25519-ml-dsa-65:v1:',
+  'utf8',
+);
 
 const attestationTypes = [
   'DESTINATION_ASSIGNMENT',
@@ -567,13 +843,118 @@ const attestationTypes = [
   'IDENTIFIER_BINDING',
 ] satisfies AttestationType[];
 
-function createDefaultKeyId(createdAt: Date): string {
+function isSupportedSigningAlgorithm(
+  algorithm: string,
+): algorithm is SupportedSigningKeyAlgorithm {
+  return (
+    algorithm === 'ED25519' ||
+    algorithm === 'ML_DSA_65' ||
+    algorithm === 'ED25519_ML_DSA_65'
+  );
+}
+
+function inferAlgorithmFromPrivateKeyPem(
+  privateKey: string | KeyObject,
+): SupportedSigningKeyAlgorithm | null {
+  if (typeof privateKey !== 'string') {
+    return null;
+  }
+
+  if (privateKey.includes(`-----BEGIN ${HYBRID_PRIVATE_PEM_LABEL}-----`)) {
+    return 'ED25519_ML_DSA_65';
+  }
+
+  if (privateKey.includes(`-----BEGIN ${ML_DSA_65_PRIVATE_PEM_LABEL}-----`)) {
+    return 'ML_DSA_65';
+  }
+
+  return null;
+}
+
+function inferAlgorithmFromPublicKeyPem(
+  publicKey: string | KeyObject,
+): SupportedSigningKeyAlgorithm | null {
+  if (typeof publicKey !== 'string') {
+    return null;
+  }
+
+  if (publicKey.includes(`-----BEGIN ${HYBRID_PUBLIC_PEM_LABEL}-----`)) {
+    return 'ED25519_ML_DSA_65';
+  }
+
+  if (publicKey.includes(`-----BEGIN ${ML_DSA_65_PUBLIC_PEM_LABEL}-----`)) {
+    return 'ML_DSA_65';
+  }
+
+  return null;
+}
+
+function extractEd25519RawPublicKey(spkiDer: Buffer): Buffer {
+  if (
+    spkiDer.byteLength !==
+      ED25519_SPKI_PREFIX.byteLength + ED25519_RAW_PUBLIC_KEY_BYTES ||
+    !spkiDer
+      .subarray(0, ED25519_SPKI_PREFIX.byteLength)
+      .equals(ED25519_SPKI_PREFIX)
+  ) {
+    throw new Error('Unexpected Ed25519 SPKI DER structure.');
+  }
+
+  return spkiDer.subarray(ED25519_SPKI_PREFIX.byteLength);
+}
+
+function extractEd25519RawPrivateKey(pkcs8Der: Buffer): Buffer {
+  if (
+    pkcs8Der.byteLength !==
+      ED25519_PKCS8_PREFIX.byteLength + ED25519_RAW_PRIVATE_KEY_BYTES ||
+    !pkcs8Der
+      .subarray(0, ED25519_PKCS8_PREFIX.byteLength)
+      .equals(ED25519_PKCS8_PREFIX)
+  ) {
+    throw new Error('Unexpected Ed25519 PKCS8 DER structure.');
+  }
+
+  return pkcs8Der.subarray(ED25519_PKCS8_PREFIX.byteLength);
+}
+
+function encodePem(label: string, bytes: Uint8Array): string {
+  const base64 = Buffer.from(bytes).toString('base64');
+  const lines = base64.match(/.{1,64}/g) ?? [];
+
+  return `-----BEGIN ${label}-----\n${lines.join('\n')}\n-----END ${label}-----\n`;
+}
+
+function decodePem(pem: string, expectedLabel: string): Buffer {
+  const normalized = pem.trim().replace(/\r\n/g, '\n');
+  const beginMarker = `-----BEGIN ${expectedLabel}-----`;
+  const endMarker = `-----END ${expectedLabel}-----`;
+
+  if (!normalized.startsWith(beginMarker) || !normalized.endsWith(endMarker)) {
+    throw new Error(`Expected PEM block with label '${expectedLabel}'.`);
+  }
+
+  const body = normalized
+    .slice(beginMarker.length, normalized.length - endMarker.length)
+    .replace(/\s+/g, '');
+
+  if (body.length === 0 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(body)) {
+    throw new Error(`Malformed base64 payload in '${expectedLabel}' PEM.`);
+  }
+
+  return Buffer.from(body, 'base64');
+}
+
+function createDefaultKeyId(
+  createdAt: Date,
+  algorithm: SupportedSigningKeyAlgorithm,
+): string {
   const timestamp = createdAt
     .toISOString()
     .replace(/[-:]/gu, '')
     .replace(/\..+$/u, 'Z');
+  const slug = algorithm.toLowerCase().replaceAll('_', '-');
 
-  return `vervet-ed25519-${timestamp}-${randomBytes(4).toString('hex')}`;
+  return `vervet-${slug}-${timestamp}-${randomBytes(4).toString('hex')}`;
 }
 
 function createPublicKeyFingerprint(publicKeyPem: string): string {

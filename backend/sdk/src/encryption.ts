@@ -1,4 +1,9 @@
-import type { EncryptedFieldEnvelope } from './types.js';
+import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js';
+import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
+import type {
+  EncryptedFieldEnvelope,
+  PostQuantumEncryptedFieldAlgorithm,
+} from './types.js';
 
 export interface PlatformManagedEncryptedFieldOptions {
   keyId: string;
@@ -10,6 +15,27 @@ export interface ByokEncryptedFieldOptions {
   plaintextDataKey: string | Uint8Array;
   encryptedDataKey: string;
   kmsEncryptionContext?: Record<string, string>;
+}
+
+export interface PostQuantumEncryptedFieldOptions {
+  alg?: PostQuantumEncryptedFieldAlgorithm;
+  keyId: string;
+  publicKey: string | Uint8Array;
+  aad?: string;
+}
+
+export interface HybridPostQuantumEncryptedFieldOptions {
+  keyId: string;
+  publicKey: string | Uint8Array;
+  aad?: string;
+}
+
+export interface GeneratedPostQuantumEncryptionKeyPair {
+  alg: PostQuantumEncryptedFieldAlgorithm;
+  publicKey: string;
+  secretKey: string;
+  publicKeyBytes: Uint8Array;
+  secretKeyBytes: Uint8Array;
 }
 
 type EncryptedFieldOptions =
@@ -42,6 +68,126 @@ export function createByokEncryptedJsonField(
   options: ByokEncryptedFieldOptions,
 ): Promise<EncryptedFieldEnvelope> {
   return createEncryptedField(JSON.stringify(value), options);
+}
+
+export function createHybridPostQuantumEncryptedField(
+  value: string,
+  options: HybridPostQuantumEncryptedFieldOptions,
+): Promise<EncryptedFieldEnvelope> {
+  return createPostQuantumEncryptedField(value, {
+    ...options,
+    alg: 'X25519-ML-KEM-768-AES-256-GCM',
+  });
+}
+
+export function createHybridPostQuantumEncryptedJsonField(
+  value: unknown,
+  options: HybridPostQuantumEncryptedFieldOptions,
+): Promise<EncryptedFieldEnvelope> {
+  return createPostQuantumEncryptedField(JSON.stringify(value), {
+    ...options,
+    alg: 'X25519-ML-KEM-768-AES-256-GCM',
+  });
+}
+
+export async function createPostQuantumEncryptedField(
+  value: string,
+  options: PostQuantumEncryptedFieldOptions,
+): Promise<EncryptedFieldEnvelope> {
+  const alg: PostQuantumEncryptedFieldAlgorithm =
+    options.alg ?? 'X25519-ML-KEM-768-AES-256-GCM';
+  const kem = getKemForAlgorithm(alg);
+  const publicKeyBytes =
+    typeof options.publicKey === 'string'
+      ? decodeBase64Flexible(options.publicKey)
+      : new Uint8Array(options.publicKey);
+
+  if (publicKeyBytes.byteLength !== kem.lengths.publicKey) {
+    throw new Error(
+      `Invalid ${alg} public key length (expected ${kem.lengths.publicKey} bytes).`,
+    );
+  }
+
+  const runtimeCrypto = getRuntimeCrypto();
+  const encoder = new TextEncoder();
+  const { cipherText, sharedSecret } = kem.encapsulate(publicKeyBytes);
+  const encapsulatedKey = encodeBase64Url(cipherText);
+  const salt = new Uint8Array(
+    await runtimeCrypto.subtle.digest('SHA-256', cipherText.slice()),
+  );
+  const hkdfKey = await runtimeCrypto.subtle.importKey(
+    'raw',
+    sharedSecret.slice(),
+    'HKDF',
+    false,
+    ['deriveBits'],
+  );
+  const derivedBits = await runtimeCrypto.subtle.deriveBits(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt,
+      info: encoder.encode(
+        `vervet:pqc-encrypted-submission:v1:${alg}:${options.keyId}`,
+      ),
+    },
+    hkdfKey,
+    256,
+  );
+  const aesKey = await runtimeCrypto.subtle.importKey(
+    'raw',
+    derivedBits,
+    {
+      name: 'AES-GCM',
+    },
+    false,
+    ['encrypt'],
+  );
+  const iv = new Uint8Array(12);
+  runtimeCrypto.getRandomValues(iv);
+  const additionalData = encoder.encode(
+    `vervet:pqc-aad:v1:${alg}:${options.keyId}:${encapsulatedKey}:${options.aad ?? ''}`,
+  );
+  const ciphertext = await runtimeCrypto.subtle.encrypt(
+    {
+      name: 'AES-GCM',
+      iv,
+      additionalData,
+    },
+    aesKey,
+    encoder.encode(value),
+  );
+
+  return {
+    alg,
+    keyId: options.keyId,
+    encapsulatedKey,
+    iv: encodeBase64Url(iv),
+    ciphertext: encodeBase64Url(new Uint8Array(ciphertext)),
+    ...(options.aad !== undefined ? { aad: options.aad } : {}),
+  };
+}
+
+export function createPostQuantumEncryptedJsonField(
+  value: unknown,
+  options: PostQuantumEncryptedFieldOptions,
+): Promise<EncryptedFieldEnvelope> {
+  return createPostQuantumEncryptedField(JSON.stringify(value), options);
+}
+
+export function generatePostQuantumEncryptionKeyPair(
+  alg: PostQuantumEncryptedFieldAlgorithm = 'X25519-ML-KEM-768-AES-256-GCM',
+): GeneratedPostQuantumEncryptionKeyPair {
+  const kem = getKemForAlgorithm(alg);
+  const { publicKey, secretKey } = kem.keygen();
+
+  return {
+    alg,
+    publicKey: encodeBase64Url(publicKey),
+    secretKey: encodeBase64Url(secretKey),
+    publicKeyBytes: publicKey,
+    secretKeyBytes: secretKey,
+  };
 }
 
 async function createEncryptedField(
@@ -107,6 +253,12 @@ async function deriveEncryptedSubmissionKey(options: EncryptedFieldOptions) {
   return new Uint8Array(digest);
 }
 
+function getKemForAlgorithm(alg: PostQuantumEncryptedFieldAlgorithm) {
+  return alg === 'X25519-ML-KEM-768-AES-256-GCM'
+    ? ml_kem768_x25519
+    : ml_kem768;
+}
+
 function concatBytes(first: Uint8Array, second: Uint8Array) {
   const output = new Uint8Array(first.byteLength + second.byteLength);
   output.set(first, 0);
@@ -145,4 +297,31 @@ function encodeBase64Url(bytes: Uint8Array) {
   }
 
   return output.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/u, '');
+}
+
+function decodeBase64Flexible(value: string): Uint8Array {
+  const trimmed = value.trim();
+
+  if (trimmed.length === 0 || !/^[A-Za-z0-9+/_-]+={0,2}$/u.test(trimmed)) {
+    throw new Error('Value is not valid base64.');
+  }
+
+  const normalized = trimmed.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized.padEnd(
+    normalized.length + ((4 - (normalized.length % 4)) % 4),
+    '=',
+  );
+
+  if (typeof globalThis.atob === 'function') {
+    const binary = globalThis.atob(padded);
+    const bytes = new Uint8Array(binary.length);
+
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index);
+    }
+
+    return bytes;
+  }
+
+  return new Uint8Array(Buffer.from(padded, 'base64'));
 }
