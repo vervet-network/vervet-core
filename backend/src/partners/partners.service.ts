@@ -3906,10 +3906,7 @@ export class PartnersService {
         latestProductionApprovalRequest,
         productionCorridors.length,
       ),
-      billing: this.buildPartnerBillingSummary(
-        partner as Partner,
-        billingUsage,
-      ),
+      billing: this.buildPartnerBillingSummary(partner, billingUsage),
       productionAccess:
         this.buildPartnerProductionAccessSummary(productionCorridors),
       counts,

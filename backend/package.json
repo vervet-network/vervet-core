@@ -55,7 +55,8 @@
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
     "swagger-ui-express": "^5.0.1",
-    "ts-node": "^10.9.2"
+    "ts-node": "^10.9.2",
+    "viem": "^2.58.13"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
@@ -81,6 +82,16 @@
     "tsconfig-paths": "^4.2.0",
     "typescript": "^5.7.3",
     "typescript-eslint": "^8.20.0"
+  },
+  "overrides": {
+    "brace-expansion@<=1.1.20": "^1.1.22",
+    "effect@<=3.22.0": "^3.22.6",
+    "glob@<=14.0.5": "^14.0.9",
+    "minimatch@>=7.0.0 <=11.0.7": "^11.0.13",
+    "toml@<=5.0.0": "^5.0.1",
+    "jayson": {
+      "uuid": "^11.1.1"
+    }
   },
   "jest": {
     "moduleFileExtensions": [

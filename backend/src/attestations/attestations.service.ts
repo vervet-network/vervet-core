@@ -659,7 +659,7 @@ export class AttestationsService {
         response !== null &&
         'message' in response
       ) {
-        const responseMessage = (response as { message: unknown }).message;
+        const responseMessage = response.message;
         message = Array.isArray(responseMessage)
           ? responseMessage.join('; ')
           : String(responseMessage);
