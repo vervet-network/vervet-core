@@ -11,9 +11,9 @@ import {
   TokenStandard,
 } from '@prisma/client';
 import { randomBytes } from 'node:crypto';
+import { createRequire } from 'node:module';
 import request from 'supertest';
 import { App } from 'supertest/types';
-import { AppModule } from '../src/app.module';
 import {
   buildCanonicalAttestationInput,
   serializeAttestationPayload,
@@ -51,6 +51,10 @@ describe('Post-quantum cryptography (e2e)', () => {
     });
     await prismaClient.$connect();
 
+    const requireModule = createRequire(__filename);
+    const { AppModule } = requireModule(
+      '../src/app.module',
+    ) as typeof import('../src/app.module');
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
