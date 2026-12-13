@@ -9,10 +9,6 @@ on:
       - "docker-compose.yml"
       - ".github/workflows/ci.yml"
   pull_request:
-    paths:
-      - "backend/**"
-      - "docker-compose.yml"
-      - ".github/workflows/ci.yml"
   workflow_dispatch:
 
 concurrency:

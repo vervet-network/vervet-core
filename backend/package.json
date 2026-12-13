@@ -8,11 +8,11 @@
   "homepage": "https://vervet.network",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Genblvck/vervet-network.git",
+    "url": "https://github.com/vervet-network/vervet-core.git",
     "directory": "backend"
   },
   "bugs": {
-    "url": "https://github.com/Genblvck/vervet-network/issues"
+    "url": "https://github.com/vervet-network/vervet-core/issues"
   },
   "scripts": {
     "build": "nest build",

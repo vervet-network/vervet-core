@@ -8,7 +8,7 @@ Security is foundational to Vervet Network. We appreciate responsible disclosure
 
 Instead, please report them privately using GitHub Security Advisories:
 
-- **GitHub Private Vulnerability Reporting**: https://github.com/Genblvck/vervet-network/security/advisories/new
+- **GitHub Private Vulnerability Reporting**: https://github.com/vervet-network/vervet-core/security/advisories/new
 
 Please include as much of the following as possible:
 
