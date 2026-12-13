@@ -19,6 +19,7 @@ import { PrismaModule } from './prisma/prisma.module';
 import { RecipientsModule } from './recipients/recipients.module';
 import { ResolutionModule } from './resolution/resolution.module';
 import { VerificationReceiptsModule } from './common/verification-receipts/verification-receipts.module';
+import { EncryptedSubmissionModule } from './common/security/encrypted-submission.module';
 import { DestinationsModule } from './destinations/destinations.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
 
@@ -49,6 +50,7 @@ import { WebhooksModule } from './webhooks/webhooks.module';
     AttestationsModule,
     ResolutionModule,
     VerificationReceiptsModule,
+    EncryptedSubmissionModule,
   ],
 })
 export class AppModule {}

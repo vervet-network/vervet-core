@@ -17,10 +17,10 @@ Vervet Network enables platforms to publish cryptographically signed destination
 ## Key Capabilities
 
 - **Four resolution workflows**: forward recipient lookup (`resolve`), pre-send verification (`verify`), reverse address confirmation (`confirm`), and batch verification.
-- **Cryptographic attestations**: Ed25519-signed destination assignments with canonical payload serialization, replay protection (`X-Request-Nonce`, `X-Request-Timestamp`), and batch/durable imports.
+- **Cryptographic attestations**: Ed25519, NIST FIPS 204 `ML-DSA-65`, and hybrid `Ed25519 + ML-DSA-65` signed destination assignments with canonical payload serialization, replay protection (`X-Request-Nonce`, `X-Request-Timestamp`), and batch/durable imports.
 - **Unified payment intents & signed receipts**: rail-agnostic pre-payment verification (`GENERIC_TRANSFER`, `X402_PAYMENT`, `CIRCLE_TRANSFER`) with verifiable signed receipts and policy enforcement profiles (`STANDARD`, `STRICT`, `AGENT_SAFE`).
 - **Rail adapters**: native verification adapters for [x402 agent payments](backend/docs/x402-integration-guide.md) and [Circle](backend/docs/circle-integration-guide.md) (CCTP V2, Bridge Kit, Gateway, Paymaster, Wallets, and Contracts).
-- **Privacy-minimized storage & BYOK**: ciphertext at rest, blind indexes for exact lookup, optional encrypted submission, configurable retention, and optional enterprise [AWS KMS BYOK](backend/docs/byok-guide.md).
+- **Privacy-minimized storage, PQC & BYOK**: ciphertext at rest, blind indexes for exact lookup, hybrid post-quantum (`X25519 + ML-KEM-768`) and `ML-KEM-768` encrypted field submission ([Post-Quantum Guide](backend/docs/post-quantum-guide.md)), configurable retention, and optional enterprise [AWS KMS BYOK](backend/docs/byok-guide.md).
 - **Partner governance**: sandbox and production environment scoping, scoped API credentials & RBAC partner sessions, signed webhooks with automated retries, and encrypted audit trails.
 
 ## Quick Start
@@ -69,6 +69,7 @@ npm run sdk:build
 - [x402 Integration Guide](backend/docs/x402-integration-guide.md)
 - [Circle Integration Guide](backend/docs/circle-integration-guide.md)
 - [BYOK Encryption Guide](backend/docs/byok-guide.md)
+- [Post-Quantum Cryptography Guide](backend/docs/post-quantum-guide.md)
 
 ## Testing
 

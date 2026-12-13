@@ -5,10 +5,14 @@ import {
   IsString,
   MaxLength,
 } from 'class-validator';
+import {
+  SUPPORTED_ENCRYPTED_FIELD_ALGORITHMS,
+  type EncryptedFieldAlgorithm,
+} from './encrypted-field.util';
 
 export class EncryptedFieldDto {
-  @IsIn(['AES-256-GCM'])
-  alg!: 'AES-256-GCM';
+  @IsIn(SUPPORTED_ENCRYPTED_FIELD_ALGORITHMS)
+  alg!: EncryptedFieldAlgorithm;
 
   @IsString()
   @MaxLength(128)
@@ -35,6 +39,11 @@ export class EncryptedFieldDto {
   @IsString()
   @MaxLength(128)
   blindIndex?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4096)
+  encapsulatedKey?: string;
 
   @IsOptional()
   @IsString()

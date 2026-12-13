@@ -4,6 +4,7 @@ import {
   EncryptedSubmissionService,
   type PartnerEncryptedSubmissionPolicy,
 } from './encrypted-submission.service';
+import { sealPostQuantumEncryptedField } from './post-quantum.util';
 
 describe('EncryptedSubmissionService', () => {
   afterEach(() => {
@@ -182,6 +183,69 @@ describe('EncryptedSubmissionService', () => {
     await expect(
       service.openField(
         sealForTest('merchant@vervet.test', 'different-master', 'v1'),
+        {
+          enabled: true,
+          keyProvider: {
+            kind: 'PLATFORM_MANAGED',
+          },
+        },
+        'Recipient identifier',
+      ),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('publishes post-quantum public keys and decrypts hybrid and standalone ML-KEM-768 envelopes', async () => {
+    const service = new EncryptedSubmissionService(
+      createPrismaServiceMock(null) as never,
+      createConfigServiceMock({
+        ENCRYPTED_SUBMISSION_MASTER_SECRET: 'test-master',
+        PQC_ENCRYPTION_KEY_ID: 'vervet-pqc-kem-v1',
+        PQC_ENCRYPTION_MASTER_SEED: 'pqc-seed-for-unit-test',
+      }) as never,
+      createKmsServiceMock() as never,
+    );
+    const bundle = service.getPublicEncryptionKeys();
+    const policy: PartnerEncryptedSubmissionPolicy = {
+      enabled: true,
+      keyProvider: {
+        kind: 'PLATFORM_MANAGED',
+      },
+    };
+
+    for (const descriptor of bundle.algorithms) {
+      const envelope = sealPostQuantumEncryptedField('alice@vervet.test', {
+        alg: descriptor.alg,
+        keyId: bundle.keyId,
+        publicKey: descriptor.publicKey,
+        aad: 'recipientIdentifier',
+      });
+
+      await expect(
+        service.openField(envelope, policy, 'Recipient identifier'),
+      ).resolves.toBe('alice@vervet.test');
+    }
+  });
+
+  it('rejects post-quantum envelopes with an unknown keyId', async () => {
+    const service = new EncryptedSubmissionService(
+      createPrismaServiceMock(null) as never,
+      createConfigServiceMock({
+        ENCRYPTED_SUBMISSION_MASTER_SECRET: 'test-master',
+        PQC_ENCRYPTION_KEY_ID: 'vervet-pqc-kem-v1',
+        PQC_ENCRYPTION_MASTER_SEED: 'pqc-seed-for-unit-test',
+      }) as never,
+      createKmsServiceMock() as never,
+    );
+    const bundle = service.getPublicEncryptionKeys();
+    const envelope = sealPostQuantumEncryptedField('alice@vervet.test', {
+      alg: 'X25519-ML-KEM-768-AES-256-GCM',
+      keyId: 'stale-key-id',
+      publicKey: bundle.algorithms[0].publicKey,
+    });
+
+    await expect(
+      service.openField(
+        envelope,
         {
           enabled: true,
           keyProvider: {

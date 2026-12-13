@@ -10,6 +10,14 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { EncryptedFieldDto } from './encrypted-field.dto';
 import { openEncryptedField } from './encrypted-field.util';
 import { EncryptedSubmissionKmsService } from './encrypted-submission-kms.service';
+import {
+  deriveServerPqcEncryptionKeySet,
+  isPostQuantumEncryptedFieldAlgorithm,
+  openPostQuantumEncryptedField,
+  serializePublicKeysBundle,
+  type PostQuantumPublicKeysBundle,
+  type ServerPostQuantumKeySet,
+} from './post-quantum.util';
 
 export type EncryptedSubmissionKeyProvider =
   | {
@@ -28,11 +36,17 @@ export interface PartnerEncryptedSubmissionPolicy {
 
 @Injectable()
 export class EncryptedSubmissionService {
+  private cachedPqcKeySet: ServerPostQuantumKeySet | null = null;
+
   constructor(
     private readonly prismaService: PrismaService,
     private readonly configService: ConfigService<EnvironmentVariables, true>,
     private readonly encryptedSubmissionKmsService: EncryptedSubmissionKmsService,
   ) {}
+
+  getPublicEncryptionKeys(): PostQuantumPublicKeysBundle {
+    return serializePublicKeysBundle(this.getServerPqcKeySet());
+  }
 
   async getPartnerPolicy(
     partnerId: string,
@@ -69,6 +83,29 @@ export class EncryptedSubmissionService {
       throw new ForbiddenException(
         'Encrypted submission is not enabled for this partner.',
       );
+    }
+
+    if (isPostQuantumEncryptedFieldAlgorithm(encryptedValue.alg)) {
+      const serverKeySet = this.getServerPqcKeySet();
+
+      if (encryptedValue.keyId.trim() !== serverKeySet.keyId) {
+        throw new BadRequestException(
+          `${fieldLabel} encrypted payload references unknown post-quantum keyId '${encryptedValue.keyId}'.`,
+        );
+      }
+
+      const keyPair = serverKeySet.keys[encryptedValue.alg];
+
+      try {
+        return openPostQuantumEncryptedField(encryptedValue, keyPair.secretKey);
+      } catch (error: unknown) {
+        throw new BadRequestException(
+          `${fieldLabel} post-quantum encrypted payload could not be decrypted.`,
+          {
+            cause: error,
+          },
+        );
+      }
     }
 
     const decryptionSecret = await this.resolveDecryptionSecret(
@@ -178,5 +215,24 @@ export class EncryptedSubmissionService {
     return this.configService.get('ENCRYPTED_SUBMISSION_MASTER_SECRET', {
       infer: true,
     });
+  }
+
+  private getServerPqcKeySet(): ServerPostQuantumKeySet {
+    if (this.cachedPqcKeySet) {
+      return this.cachedPqcKeySet;
+    }
+
+    const keyId =
+      this.configService.get('PQC_ENCRYPTION_KEY_ID', {
+        infer: true,
+      }) || 'vervet-pqc-kem-v1';
+    const masterSeed =
+      this.configService.get('PQC_ENCRYPTION_MASTER_SEED', {
+        infer: true,
+      }) || this.getPlatformManagedSecret();
+
+    this.cachedPqcKeySet = deriveServerPqcEncryptionKeySet(masterSeed, keyId);
+
+    return this.cachedPqcKeySet;
   }
 }

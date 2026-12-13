@@ -4,6 +4,9 @@ export {
   createAttestationSubmissionDryRun,
   createSignedAttestation,
   generateEd25519SigningKeyPair,
+  generateHybridSigningKeyPair,
+  generateMlDsa65SigningKeyPair,
+  generateSigningKeyPair,
   hashAttestationPayload,
   serializeAttestationPayload,
   signAttestationPayload,
@@ -21,6 +24,7 @@ export type {
   GeneratedAttestationSigningKey,
   GenerateAttestationSigningKeyOptions,
   SignAttestationOptions,
+  SupportedSigningKeyAlgorithm,
   UnsignedAttestationRequest,
   ValidateAttestationOptions,
 } from './attestations.js';
@@ -28,8 +32,20 @@ export { VervetClient, assertAllowed } from './client.js';
 export {
   createByokEncryptedField,
   createByokEncryptedJsonField,
+  createHybridPostQuantumEncryptedField,
+  createHybridPostQuantumEncryptedJsonField,
   createPlatformManagedEncryptedField,
   createPlatformManagedEncryptedJsonField,
+  createPostQuantumEncryptedField,
+  createPostQuantumEncryptedJsonField,
+  generatePostQuantumEncryptionKeyPair,
+} from './encryption.js';
+export type {
+  ByokEncryptedFieldOptions,
+  GeneratedPostQuantumEncryptionKeyPair,
+  HybridPostQuantumEncryptedFieldOptions,
+  PlatformManagedEncryptedFieldOptions,
+  PostQuantumEncryptedFieldOptions,
 } from './encryption.js';
 export { VervetApiError, VervetPolicyDecisionError } from './errors.js';
 export {
@@ -60,7 +76,10 @@ export type {
   CoverageTokenStandard,
   CorridorDemandSignal,
   EnforcementOptions,
+  EncryptedFieldAlgorithm,
   EncryptedFieldEnvelope,
+  EncryptionPublicKeyDescriptor,
+  EncryptionPublicKeysResponse,
   IdentifierKind,
   PaymentIntentPolicyDecision,
   PaymentIntentType,
@@ -69,6 +88,7 @@ export type {
   PaymentPolicyAction,
   PaymentPolicyProfile,
   PaymentRail,
+  PostQuantumEncryptedFieldAlgorithm,
   RequestOptions,
   RecipientDemandSignal,
   SigningKeyAlgorithm,

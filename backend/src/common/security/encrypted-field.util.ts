@@ -1,12 +1,24 @@
 import { createDecipheriv, createHash } from 'node:crypto';
+import type { PostQuantumEncryptedFieldAlgorithm } from './post-quantum.util';
+
+export type EncryptedFieldAlgorithm =
+  'AES-256-GCM' | PostQuantumEncryptedFieldAlgorithm;
+
+export const SUPPORTED_ENCRYPTED_FIELD_ALGORITHMS: readonly EncryptedFieldAlgorithm[] =
+  [
+    'AES-256-GCM',
+    'X25519-ML-KEM-768-AES-256-GCM',
+    'ML-KEM-768-AES-256-GCM',
+  ] as const;
 
 export interface EncryptedFieldEnvelope {
-  alg: 'AES-256-GCM';
+  alg: EncryptedFieldAlgorithm;
   keyId: string;
   iv: string;
   ciphertext: string;
   authTag?: string;
   aad?: string;
+  encapsulatedKey?: string;
   encryptedDataKey?: string;
   kmsEncryptionContext?: Record<string, string>;
 }

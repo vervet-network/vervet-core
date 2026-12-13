@@ -225,19 +225,49 @@ export interface PaymentIntentPolicyDecision {
   requiresReview: boolean;
 }
 
+export type PostQuantumEncryptedFieldAlgorithm =
+  | 'X25519-ML-KEM-768-AES-256-GCM'
+  | 'ML-KEM-768-AES-256-GCM';
+
+export type EncryptedFieldAlgorithm =
+  | 'AES-256-GCM'
+  | PostQuantumEncryptedFieldAlgorithm;
+
 export interface EncryptedFieldEnvelope {
-  alg: 'AES-256-GCM';
+  alg: EncryptedFieldAlgorithm;
   keyId: string;
   iv: string;
   ciphertext: string;
   authTag?: string;
   aad?: string;
   blindIndex?: string;
+  encapsulatedKey?: string;
   encryptedDataKey?: string;
   kmsEncryptionContext?: Record<string, string>;
 }
 
-export type SigningKeyAlgorithm = 'ED25519' | 'ES256K' | 'RSA_PSS_SHA256';
+export interface EncryptionPublicKeyDescriptor {
+  alg: PostQuantumEncryptedFieldAlgorithm;
+  kem: 'X25519-ML-KEM-768' | 'ML-KEM-768';
+  aead: 'AES-256-GCM';
+  nistStandard: string;
+  securityLevel: string;
+  publicKey: string;
+  publicKeyFingerprint: string;
+}
+
+export interface EncryptionPublicKeysResponse {
+  keyId: string;
+  defaultAlgorithm: 'X25519-ML-KEM-768-AES-256-GCM';
+  algorithms: EncryptionPublicKeyDescriptor[];
+}
+
+export type SigningKeyAlgorithm =
+  | 'ED25519'
+  | 'ES256K'
+  | 'RSA_PSS_SHA256'
+  | 'ML_DSA_65'
+  | 'ED25519_ML_DSA_65';
 
 export type AttestationType =
   | 'DESTINATION_ASSIGNMENT'
