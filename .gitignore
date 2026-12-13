@@ -27,9 +27,9 @@ npm-debug.log*
 backend/prisma/*.db
 backend/prisma/migrations/**/migration_lock.toml
 
+# Local key material and sandbox bundles
+*.pem
+vervet-sandbox-attestation/
+
 # Misc
 *.tsbuildinfo
-
-# AI Agent Artifacts
-/*.md
-!/README.md

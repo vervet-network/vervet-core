@@ -2,9 +2,18 @@
   "name": "backend",
   "version": "0.0.1",
   "description": "Vervet Network backend",
-  "author": "",
+  "author": "Vervet Network",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
+  "homepage": "https://vervet.network",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Genblvck/vervet-network.git",
+    "directory": "backend"
+  },
+  "bugs": {
+    "url": "https://github.com/Genblvck/vervet-network/issues"
+  },
   "scripts": {
     "build": "nest build",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\" \"prisma/**/*.prisma\"",

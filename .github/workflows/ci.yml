@@ -1,0 +1,128 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "backend/**"
+      - "docker-compose.yml"
+      - ".github/workflows/ci.yml"
+  pull_request:
+    paths:
+      - "backend/**"
+      - "docker-compose.yml"
+      - ".github/workflows/ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Quality checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ADMIN_API_TOKEN: local-admin-token
+      WEBHOOK_SIGNING_MASTER_SECRET: ci-webhook-signing-master-secret
+      CORS_ALLOWED_ORIGINS: http://localhost:3001
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Validate Prisma schema
+        working-directory: backend
+        run: npm run prisma:validate
+
+      - name: Generate Prisma client
+        working-directory: backend
+        run: npm run prisma:generate
+
+      - name: Build backend
+        working-directory: backend
+        run: npm run build
+
+      - name: Lint backend
+        working-directory: backend
+        run: npm run lint
+
+      - name: Run backend unit tests
+        working-directory: backend
+        run: npm test -- --runInBand
+
+      - name: Typecheck and build SDK
+        working-directory: backend
+        run: |
+          npm run sdk:typecheck
+          npm run sdk:build
+
+  e2e:
+    name: Backend e2e tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: quality
+    services:
+      postgres:
+        image: postgres:16-alpine
+        ports:
+          - 54329:5432
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: vervet_network
+        options: >-
+          --health-cmd "pg_isready -U postgres -d vervet_network"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:54329/vervet_network?schema=public
+      ADMIN_API_TOKEN: local-admin-token
+      WEBHOOK_SIGNING_MASTER_SECRET: ci-webhook-signing-master-secret
+      CORS_ALLOWED_ORIGINS: http://localhost:3001
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Generate Prisma client
+        working-directory: backend
+        run: npm run prisma:generate
+
+      - name: Apply database migrations
+        working-directory: backend
+        run: npm run db:migrate:deploy
+
+      - name: Seed database
+        working-directory: backend
+        run: npm run db:seed
+
+      - name: Run backend e2e tests
+        working-directory: backend
+        run: npm run test:e2e -- --runInBand

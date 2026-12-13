@@ -25,5 +25,15 @@
   "engines": {
     "node": ">=18"
   },
-  "license": "UNLICENSED"
+  "author": "Vervet Network",
+  "license": "Apache-2.0",
+  "homepage": "https://vervet.network",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Genblvck/vervet-network.git",
+    "directory": "backend/sdk"
+  },
+  "bugs": {
+    "url": "https://github.com/Genblvck/vervet-network/issues"
+  }
 }
