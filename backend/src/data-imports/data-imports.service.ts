@@ -139,7 +139,7 @@ export class DataImportsService {
         originalFilename:
           createDataImportPreviewDto.originalFilename?.trim() || null,
         status: DataPartnerImportStatus.PREVIEWED,
-        summary: summary as Prisma.InputJsonValue,
+        summary: summary,
         rows: {
           create: preparedRows.map((row) => ({
             rowIndex: row.rowIndex,
@@ -335,7 +335,7 @@ export class DataImportsService {
       },
       data: {
         status: finalStatus,
-        summary: summary as Prisma.InputJsonValue,
+        summary: summary,
         completedAt: new Date(),
       },
       include: this.jobWithRowsInclude(),
@@ -911,7 +911,7 @@ export class DataImportsService {
         response !== null &&
         'message' in response
       ) {
-        const responseMessage = (response as { message: unknown }).message;
+        const responseMessage = response.message;
         message = Array.isArray(responseMessage)
           ? responseMessage.join('; ')
           : String(responseMessage);
